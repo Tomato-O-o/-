@@ -25,6 +25,17 @@ test('fallback selects corroborated originals, excluding weak, unrelated or held
   assert.deepEqual(trialSources(pair, '123456789'), []);
 });
 
+test('a perfect reference score cannot bypass a review, wrong item or missing view', () => {
+  const row = { ...base, sourceFit: { trial: true, corroborated: true } };
+  const match = { tier: '高优候选', itemId, strong: false, visualScore: 1, secondFrame: 0.94 };
+  const rejected = [match, { ...match, strong: true, itemId: 'other' },
+    { ...match, strong: true, tier: '待补查' }, { ...match, strong: true, tier: '冲突排除' }]
+    .map(selectedMatch => ({ ...row, selectedMatch }));
+  const valid = { ...row, id: 'a'.repeat(64), selectedMatch: { ...match, strong: true } };
+  assert.deepEqual(trialSources(rejected, itemId), []);
+  assert.deepEqual(trialSources([...rejected, valid], itemId), [valid]);
+});
+
 test('only one same-product group enters a real edit, never unrelated, held or unavailable footage', () => {
   const invalid = [{ bound: '20000000001' }, { conflict: true }, { ids: ['20000000001'] }, { state: '暂缓' },
     { state: '已解除' }, { state: '需重审' }, { process: { indexState: 'queued' } }, { usage: '' }];

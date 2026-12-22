@@ -117,6 +117,8 @@ def eligible(row, links, held):
     if not mix.free_segment(row, held):
         return ""
     row = row.get("_beforeBinding", row)
+    if not sku_match.visual_identity(row) or len(sku_match.images.usable_views(row)) < 2:
+        return ""
     if row.get("canonical_source") not in sku_match.STRONG | {"双视觉模型"}:
         return ""
     term = sku_match.known(row)

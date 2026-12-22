@@ -72,8 +72,11 @@ class PickerRegression(unittest.TestCase):
                 "indexState": "ready",
             }
             row = {"state": "待复核", "usage": True}
+            from test_sku_match import distinct_views, independent_pair
+            distinct_views(self, item)
             for frames, tier in [
-                ([v, v], sku.HIGH),
+                (independent_pair(v), sku.HIGH),
+                ([v, v], sku.WAIT),
                 ([v], sku.WAIT),
                 ([v, v * 0.1], sku.WAIT),
             ]:

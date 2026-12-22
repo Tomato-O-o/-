@@ -1173,9 +1173,21 @@ def check_assist_sources(slots,item_id,brief):
     brief.canonical_product,brief.product_form=name,form
     if name and not brief.prompt.startswith(name):
         brief.prompt=name+'，'+brief.prompt
+    # A saved association is historical metadata. Recheck the original frames even
+    # on direct job submissions and when resuming work after planning.
+    matcher = None
+    if not brief.preview_only:
+        matcher = sku_match.Matcher(shops[0], {item_id: product}, guanghe_review.now()[:10])
     for item in items:
+        if len(sku_match.images.usable_views(item)) < 2:
+            raise ValueError('缺少两幅独立的商品画面，请补充实拍')
         if problem := sku_match.variant_problem(item,sku_match.profile(product['name'])):
             raise ValueError(problem)
+        if matcher:
+            row = dict(state='待复核', usage=library.usage(item))
+            _, checked = matcher.classify(item, row, item_id)
+            if checked['tier'] not in (sku_match.HIGH, sku_match.AUTO):
+                raise ValueError(checked['reason'])
     linked,held=material_match.edit_links(items)
     if brief.preview_only:
         import related_preview

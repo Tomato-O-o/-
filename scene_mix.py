@@ -134,15 +134,21 @@ def free_segment(row, held):
     )
 
 
-def matches(row, target, confirmed):
+def matches(row, target, confirmed, *, scores=None):
     raw = row.get("_beforeBinding", row)
     name = sku_match.known(raw)
     if not name or sku_match.variant_problem(raw, target):
         return False
+    if len(sku_match.images.usable_views(raw)) < 2:
+        return False
+    if scores is None and not sku_match.visual_identity(raw):
+        return False
+    if sku_match.coarse_match(name, target[1]):
+        return sku_match.exact_reference(scores)
     tier, _, _ = sku_match.compare(raw, name, target)
     return (
         tier == sku_match.HIGH
-        and name == target[1]
+        and sku_match.same_subject(name, target[1])
         and (confirmed or raw.get("canonical_source") in sku_match.STRONG)
     )
 

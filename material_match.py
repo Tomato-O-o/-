@@ -214,7 +214,7 @@ def evaluate(item, data, last):
         best, selected = data['matcher'].classify(item,row,picker_code or bound)
         if bound and (problem := sku_match.variant_problem(item,data['matcher'].targets[bound])):
             row.update(state='需重审',reason=problem,bound='')
-        elif bound and data['matcher'].targets[bound][1] in sku_match.NEEDED:
+        elif bound and sku_match.needs_detail(data['matcher'].targets[bound][1]):
             checked = selected if not picker_code or picker_code==bound else data['matcher'].classify(item,row,bound)[1]
             if checked['tier'] not in (sku_match.HIGH, sku_match.AUTO):
                 row.update(state='需重审',reason=checked['reason'],bound='')
@@ -411,14 +411,10 @@ def sync(change: PickerSync):
         query = data['matcher'].targets[product.id][1] or product.name[:16]
         summary = ('已比对主图' if product.id in data['matcher'].photos else '缺主图，仅人工核对')
         summary += f" · 排除冲突 {stats['冲突排除']} 条"
-    gap = sku_match.NEEDED.get(query, '')
-    if product and gap:
-        prior = [r for r in rows if (r.get('last') or {}).get('itemId') == product.id
-                 and r['state']=='需重审' and not r['bound']]
-        if query == '山楂片' and any('刺梨干' in r.get('selectedMatch',{}).get('reason','') for r in prior):
-            gap = '山楂片的圆片和包装。之前的原片口播、字幕指向刺梨干，已排除'
-        if query.endswith('色糙米') and prior:
-            gap += '。旧原片仅有单一谷物或缺少混合米证据，已暂停使用'
+    gap = sku_match.supplement(query) if product else ''
+    if gap and any((r.get('last') or {}).get('itemId') == product.id
+                   and r['state']=='需重审' and not r['bound'] for r in rows):
+        gap += '。旧来源证据不符，已暂停使用'
     return dict(shop=change.shop, rows=rows, products=data['items'], version=data['version'], time=review.now(),
                 indexedSearch=True, sourceTerm=query, sourceSummary=summary, sourceGap=gap,
                 matchStats=counts(rows,'productMatch'),
@@ -483,7 +479,7 @@ def record_decision(db, key, change, data, *, evidence=None, candidate_only=Fals
         raise HTTPException(409,'候选已变化或与商品冲突，整批未绑定，请重新核对')
     product = data['items'].get(change.itemId)
     if change.action == '人工绑定':
-        if product and sku_match.profile(product['name'])[1] in sku_match.NEEDED:
+        if product and sku_match.needs_detail(sku_match.profile(product['name'])[1]):
             checked = data['matcher'].classify(item,row,change.itemId)[1]
             if checked['tier'] not in (sku_match.HIGH,sku_match.AUTO):
                 raise HTTPException(409,checked['reason'])

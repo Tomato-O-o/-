@@ -8,6 +8,7 @@ from fastapi import HTTPException
 
 import related_preview as rp
 import sku_match
+from test_sku_match import distinct_views, independent_pair
 
 ITEM = "110000000001"
 OTHER = "110000000002"
@@ -26,10 +27,11 @@ class ReuseTest(unittest.TestCase):
             "canonical_source": sku_match.labels.ASTRA,
             "product_form": "果干",
         }
+        distinct_views(self, self.raw)
         self.title = sku_match.profile("新疆苹果干切片")
         self.img = np.eye(1, 768)[0]
         self.views = {
-            self.raw["id"]: np.stack([self.img, self.img, np.roll(self.img, 1)])
+            self.raw["id"]: independent_pair(self.img)
         }
 
     def test_trial_prioritizes_editor_evidence_and_keeps_specific_gap(self):
@@ -70,9 +72,11 @@ class ReuseTest(unittest.TestCase):
         self.assertFalse(rp.identical("shop", products, ITEM))
 
     def test_original_evidence_not_previous_listing(self):
+        duplicate = {self.raw["id"]: np.stack([self.img, self.img, np.roll(self.img, 1)])}
+        self.assertIsNone(rp.compatible(self.raw, set(), self.title, self.img, duplicate))
         row = dict(self.raw, canonical_product="苹果脆片", _beforeBinding=self.raw)
         self.assertEqual(
-            rp.compatible(row, set(), self.title, self.img, self.views), (1.0, 1.0)
+            rp.compatible(row, set(), self.title, self.img, self.views), (1.0, 0.8)
         )
         self.assertIsNone(
             rp.compatible(

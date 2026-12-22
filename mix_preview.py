@@ -144,6 +144,7 @@ def choose(item, selected, target):
             if (
                 key not in others
                 or not mix.free_segment(others[key], blocked)
+                or len(sku_match.images.usable_views(others[key])) < 2
                 or any(
                     old["role"] == s["role"] or old["e"]["k"] == key for old in extra
                 )
@@ -205,6 +206,7 @@ def live(item, selected, plan):
         row = rows[k]
         if (
             not mix.free_segment(row, held)
+            or len(sku_match.images.usable_views(row)) < 2
             or (k in main and k not in usable)
             or not service.current_source(k)
         ):

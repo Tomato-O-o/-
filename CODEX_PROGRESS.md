@@ -19,21 +19,23 @@
 
 ## 3. 本次计划/已修改的文件与模块，以及是否影响其他联动逻辑
 
-仅第一阶段主体匹配。修复分支 codex/jianxu-p1-1.0.21-fix 从 88928bf 新建。带入 9aed05b 的脱敏 TEST_REPORT_1.0.21.md，保留原成绩，另记复测。
+第一阶段在 codex/jianxu-p1-1.0.21-fix 实施。分支基点 88928bf，测前 f379fc1。原分支 af100eb 登记、9aed05b 提交脱敏报告。本分支 TEST_REPORT_1.0.21.md 保留原报告并追加第 6 节。
 
-- product_labels.py、sku_match.py 清除单品判断。使用品类词汇、通用名称规范化、规格、形态和冲突规则，不新增按商品或视频定制的放行路径。
-- sku_images.py 及必要的通用视觉校验模块利用已有样本图和向量，拦截黑屏、文字和重复证据，缺证据不自动认定同款。核对 library.py 中新旧索引及手工标记，保留历史记录。
-- material_match.py、related_preview.py、scene_mix.py、mix_preview.py、stock_plan.py 和 editorial.py 统一主片准入。核查 app.py、guanghe_stage.py、desktop/、Web 对候选、上传和试剪资格的使用。保证搭配不代替主体，规格、授权、人工否决和上传保护继续有效。
-- 对应 Python、桌面测试和锁池复测覆盖旧入口、无主图、重复证据、同名差异、错款、手工绑定前证据与误放。若联动检查只需验证，不为改动文件数量修改无关调用。
+- product_labels.py、sku_match.py 用共享词表、加工形态、包装冲突、原片多渠道证据替代单品分支。库中保留原始名称，匹配时兼容别名。大类名须主图近乎完全一致且有第二个独立视角才可进入待核候选。
+- sku_images.py 校验 0、2、3 号样本的亮度、颜色分布、画面差异、特征有效性和相互重复度。material_match.py、related_preview.py、scene_mix.py、mix_preview.py、stock_plan.py、editorial.py 和 app.py 联动选品、复用、主片、搭配、预生产、编导和实际建任务复查。历史登记保留，不能单凭绑定进入剪辑。
+- test_material_match.py、test_picker_p1.py、test_related_preview.py、test_sku_match.py、desktop/assist-cut.test.cjs 增强回归。核查 library.py、guanghe_stage.py、桌面和 Web 消费端，沿用候选分级、复核和上传保护，未改桌面业务代码。
 
 ## 4. 明确没有修改或暂缓的部分（如有风险必须写出）
 
-本阶段不修改构图、渲染、队列取消、长路径、环境依赖和 test_categories.py，不清理旧数据或写自动绑定，不更新安装版，不做真实上传。后续四阶段等待复核。视觉证据要求可能减少召回，必须对照固定样本逐项列出。
+本阶段不修改构图、渲染、队列取消、长路径、环境依赖和 test_categories.py，不清理旧数据或写自动绑定，不更新安装版，不做真实上传。后续四阶段等待复核。C11 无主图且缺视觉支持，较基线少召回 1 条。C13、14 仍缺具体款式证据。C22–25 边缘主体待确认。复杂文字背景、全新品类和独立商品参考图仍有误识别风险。
 
 ## 5. 自测结果（跑了什么命令、通过或报错了什么）
 
-git switch -c codex/jianxu-p1-1.0.21-fix 88928bf 成功。只读核对 14 条真实片均有 4 张样本图和 3 条特征，旧链接有缺画质元数据的情况。原报告取自 9aed05b，6 通过、11 失败、9 部分。尚未改业务代码。
+- `python -B -X utf8 -m unittest discover -s . -p test_*.py -v`，最终 396 项用时 62.849 s，395 通过、1 错误、0 断言失败、0 跳过，退出 1。唯一错误仍为第 3 节的 test_categories.Categories.test_related_avoids_archived_reserved_and_off_topic，一参替身遇到两参调用。按计划留到第四阶段。
+- unittest 主体相关 11 个模块 98/98。P0 10/10，浏览器脚本无错误。node --test 根目录 28/28、桌面 49/49，Electron assist-smoke 仅模拟表单，无发布。py_compile 179、node --check 58 均通过。
+- 本机 S1intake、S1verify、S1matrix 驱动复核 37 个原样本。C27–29 均未放行。C28 仍有重复 0.50362，独立视角为 0。C16、17 对自身 2/2 进入候选、互换 0/2。70 对中同类入选 11/14，异类 0/56，差异检查退出 1。最弱入选双帧 0.61814 / 0.58479，迭代矩阵最慢 27.406 s，导入最慢 20.843 s。旧渲染 254.105 s、最大 3.00 倍未复测。WinError 3 仍在。
+- 迭代中的语法、名称合并、夹具、登记与别名回归，所有警告、跳过范围、失败和最差指标见 TEST_REPORT_1.0.21.md 第 6 节。未降低测试要求，原结论不通过。
 
 ## 6. 下一步计划
 
-提交推送本方案后实施第一阶段。复测原 37 个样本及相关入口，全量发现并如实记录失败、跳过、警告和最差指标。提交推送后停下等复核。若根因与计划不符或需扩大范围，先更新并推送进度再停下确认。
+提交并推送第一阶段后停下等待复核。复核后再登记第二阶段构图预检与渲染耗时方案，同源、同参数对比全程和最大放大倍率，包含最差候选。不自行修改 STAGE_REVIEW.md。

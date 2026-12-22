@@ -69,10 +69,11 @@ def requested_topic(goal):
 def corroborated_names(item,name,form,speech,words):
     """A shorter product name must come from the original recording in both channels."""
     raw=item.get('_beforeBinding',item)
-    if (not name or raw.get('canonical_product')!=name or raw.get('canonical_source')!='OCR+口播'
+    import sku_match
+    if (not sku_match.same_subject(raw.get('canonical_product'), name) or raw.get('canonical_source')!='OCR+口播'
             or not form or form=='未明确' or raw.get('product_form')!=form):
         return ()
-    evidence=raw.get('canonical_evidence') or []
+    evidence=[raw.get('canonical_product'), *(raw.get('canonical_evidence') or [])]
     # Only omit a use, never a flavour, main ingredient or physical form.
     short=re.sub(r'(?:拌[面饭粉菜]|炒[菜饭面]|蘸[食料]|烘焙|冲泡|烹饪|烧烤|佐餐|专用)(?=酱|调料|调味料|粉|油|汁)', '',name)
     if short==name or len(short)<3:
@@ -106,8 +107,13 @@ def source_profile(info,goal,*,canonical_product='',product_form='',item=None):
         return profile
     import product_labels
     observed = product_labels.food_identity(info)
-    if observed and ((name == '山楂片' and observed[0] == '刺梨干')
-                     or (name.endswith('色糙米') and observed[0] == '大麦仁')):
+    if item and item.get('video') and canonical_product:
+        import sku_images
+        if len(sku_images.usable_views(item)) < 2:
+            profile['reason'] = '缺少独立的主体画面，请补充不同角度的实拍'
+            return profile
+    if (observed and observed[0] != name and observed[0] not in aliases
+            and name not in observed[0] and observed[0] not in name and not spoken and not visible):
         profile['reason'] = f'原片实物为{observed[0]}，与目标{name}不符'
         return profile
     profile['detailEvidence']=intake_quality.proof(name,info)

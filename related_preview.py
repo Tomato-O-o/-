@@ -82,35 +82,18 @@ def blocked(db, shop, key, item):
 
 def compatible(row, held, target, image, views):
     raw = row.get("_beforeBinding", row)
-    if (
-        scene_mix.UNSAFE_TITLE.search(target[0])
-        or not scene_mix.free_segment(row, held)
-        or not scene_mix.matches(raw, target, False)
-    ):
+    if scene_mix.UNSAFE_TITLE.search(target[0]) or not scene_mix.free_segment(row, held):
         return None
-    evidence = " ".join(
-        str(v) for v in raw.get("canonical_evidence") or [] if isinstance(v, str)
-    )
-    for pattern in (
-        "原味|奶油味|巧克力味|草莓味|焦糖味|五香味|椒盐味",
-        "冻干|晒干|油炸",
-        "带壳|去壳",
-        "切片|整颗",
-        "微辣|不辣|特辣",
-    ):
-        want = set(re.findall(pattern, target[0]))
-        have = set(re.findall(pattern, evidence))
-        if want and have and want.isdisjoint(have):
+    scores = None
+    if image is not None:
+        scores = sku_images.independent_scores(
+            sku_images.frames(raw, views), image, sku_images.usable_views(raw)
+        )
+        if not scores or scores[0] < .50 or scores[1] < .45:
             return None
-    if image is None:
-        return (None, None)
-    frames = sku_images.frames(raw, views)
-    if frames is None or len(frames) < 2:
+    if not scene_mix.matches(raw, target, False, scores=scores):
         return None
-    values = sku_images.np.sort(frames @ image)
-    if not (values[-1] >= 0.50 and values[-2] >= 0.45):
-        return None
-    return round(float(values[-1]), 5), round(float(values[-2]), 5)
+    return scores or (None, None)
 
 
 def reusable(row, links, held, item, target, twins):
@@ -229,7 +212,7 @@ def source_gap(rows, held, target, accepted):
         if not any(scene_mix.matches(r, target, False) for r in eligible):
             return "相关原片缺少能确认具体商品和形态的证据，请补充包装或主体特写"
         return "相关原片未通过主图、规格或历史复核检查，请核对素材"
-    need = sku_match.NEEDED.get(target[1])
+    need = sku_match.supplement(target[1])
     return "请补充" + need if need else ""
 
 
@@ -240,7 +223,9 @@ def picker(shop, product):
     rows = [
         r
         for r in library.catalog()
-        if sku_match.known(r.get("_beforeBinding", r)) == target[1]
+        if (word := sku_match.known(r.get("_beforeBinding", r))) and (
+            sku_match.same_subject(word, target[1]) or sku_match.coarse_match(word, target[1])
+        )
     ]
     _, held = material_match.edit_links(rows)
     saved, accepted = assess(product.id, rows, held)
@@ -256,6 +241,7 @@ def picker(shop, product):
         score, second = accepted[k]
         # Require both speech and on-screen text for automatic multi-source edits.
         priority, corroborated = trial_priority(r, target)
+        alias = sku_match.known(r.get("_beforeBinding", r)) != target[1]
         match = {
             "tier": sku_match.HIGH,
             "itemId": product.id,
@@ -263,7 +249,7 @@ def picker(shop, product):
             "product_form": target[2],
             "visualScore": score,
             "secondFrame": second,
-            "strong": priority >= 0 and (score is not None or corroborated),
+            "strong": not alias and priority >= 0 and (score is not None or corroborated),
         }
         result.append(
             {

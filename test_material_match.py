@@ -55,6 +55,10 @@ class MaterialTest(unittest.TestCase):
         from uuid import uuid4
         import shutil
         self.fixture()
+        from test_sku_match import distinct_views
+        self._sample_root = self.root
+        distinct_views(self, self.row)
+        self.row.update(canonical_product='纸皮核桃',canonical_source='双视觉模型',product_form='带壳')
         self.row['tags']='已授权'
         self.enterContext(patch.object(app,'jobs',{}))
         self.enterContext(patch.object(app,'analysis_lock',app.threading.Lock()))
@@ -68,6 +72,10 @@ class MaterialTest(unittest.TestCase):
             self.assertFalse(app.analysis_lock.locked())
         self.assertEqual(self.decide(self.queue()).status_code,200)
         self.assertEqual(send(uuid4().hex,itemId='2000000000000').status_code,422)
+        with patch.dict(self.row, canonical_source='OCR'):
+            self.assertEqual(send(uuid4().hex).status_code,422)
+        with patch.dict(self.row, samples=0):
+            self.assertEqual(send(uuid4().hex).status_code,422)
         invalid=self.client.post('/assist/jobs',data=data,headers={'X-Workflow-Id':'invalid'})
         self.assertEqual(invalid.status_code,422)
         with patch.object(app.pool,'submit') as enqueue:

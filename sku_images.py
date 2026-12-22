@@ -1,4 +1,5 @@
 """Local SigLIP2 features for picker matching. Never read session data or send video frames."""
+from functools import lru_cache
 from io import BytesIO
 import hashlib
 import http.client
@@ -109,7 +110,7 @@ def frames(item, indexed, *, build=False):
     key = item['id']
     if key in indexed:
         return multiframe.normal(indexed[key].astype('float32'))
-    if not item.get('video') or item.get('samples',0) < 4:
+    if not item.get('video') or not isinstance(item.get('samples'), int) or item['samples'] < 4:
         return None
     path = cache('frames', key, item.get('modified'), item['bytes'])
     value = load(path, (3,768))
@@ -117,9 +118,86 @@ def frames(item, indexed, *, build=False):
         return value
     try:
         folder = library.BASE/'index'/key if item.get('linked') else library.directory(key)
-        value = multiframe.encode([pixels(folder/f'{i}.jpg') for i in (0,2,3)])[0]
+        value = multiframe.encode([pixels(folder/f'{i}.jpg') for i in VIEW_IDS])[0]
         store(path, value)
         return value
     except Exception as exc:
         LOG.warning('无法提取视频代表帧 %s %s', key[:8], type(exc).__name__)
         return None
+
+
+# The feature builder and the on-disk index both encode the same three samples.
+VIEW_IDS = (0, 2, 3)
+
+
+@lru_cache(maxsize=4096)
+def _usable_views(paths):
+    """Keep independent, non-flat views. The cache key includes file revisions."""
+    accepted = []
+    for index, (path, _, _) in enumerate(paths):
+        try:
+            with Image.open(path) as source:
+                # Downsampling suppresses thin lettering and compression noise.
+                frame = np.asarray(source.convert('RGB').resize((48, 48), Image.Resampling.BOX),
+                                   dtype=np.float32)
+        except (OSError, ValueError):
+            continue
+        gray = frame.mean(axis=2)
+        # A black frame, flat title card or plain colour chart is not a subject.
+        if gray.std() < 6 or np.percentile(gray, 95) < 18:
+            continue
+        colours = (frame.astype(np.int32) // 24) @ np.array([121, 11, 1])
+        histogram = np.bincount(colours.ravel())
+        if np.sort(histogram)[-3:].sum() > gray.size * .90:
+            continue
+        if any(np.abs(frame - prior).mean() < 1.3 for _, prior in accepted):
+            continue
+        accepted.append((index, frame))
+    return tuple(i for i, _ in accepted)
+
+
+def usable_views(item):
+    raw = item.get('_beforeBinding', item)
+    key = raw.get('id', '')
+    samples = raw.get('samples')
+    if not isinstance(key, str) or not re.fullmatch('[a-f0-9]{64}', key):
+        return ()
+    if not isinstance(samples, int) or samples < 4:
+        return ()
+    folder = library.BASE / 'index' / key if raw.get('linked') else library.directory(key)
+    paths = []
+    for i in VIEW_IDS:
+        path = folder / f'{i}.jpg'
+        try:
+            stat = path.stat()
+        except OSError:
+            return ()
+        paths.append((path, stat.st_mtime_ns, stat.st_size))
+    return _usable_views(tuple(paths))
+
+
+def independent_scores(vectors, photo, positions):
+    """Rank distinct pictures, not distinct numeric scores."""
+    if vectors is None or photo is None or vectors.ndim != 2 or photo.shape != vectors.shape[1:]:
+        return None
+    if not .98 <= float(np.linalg.norm(photo)) <= 1.02:
+        return None
+    ranked = []
+    for index in positions:
+        if index >= len(vectors):
+            continue
+        vector = vectors[index]
+        norm = float(np.linalg.norm(vector))
+        if not np.isfinite(norm) or not .98 <= norm <= 1.02:
+            continue
+        score = float(vector @ photo)
+        if np.isfinite(score):
+            ranked.append((score, vector / norm))
+    ranked.sort(key=lambda pair: -pair[0])
+    if not ranked:
+        return None
+    best, first = ranked[0]
+    for score, vector in ranked[1:]:
+        if float(vector @ first) < .9995:
+            return round(best, 5), round(score, 5)
+    return None
