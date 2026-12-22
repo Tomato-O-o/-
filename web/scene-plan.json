@@ -1,0 +1,92 @@
+{
+  "edit": {
+    "seconds": 15,
+    "ratio": "9:16",
+    "voice": true,
+    "music": true,
+    "subtitles": true,
+    "fit": "cover",
+    "timing": "even",
+    "track": null,
+    "narration": null,
+    "shots": [
+      {
+        "source": 0,
+        "text": "清晨通勤，杯要顺手",
+        "anchor": 2.5,
+        "query": "随行杯整体立放，提手轮廓可见",
+        "purpose": "提出通勤需求",
+        "duration": 3,
+        "motion": "pull",
+        "transition": "cut",
+        "effect": "clean",
+        "overlap": 3,
+        "generated": null,
+        "scene_prompt": ""
+      },
+      {
+        "source": 1,
+        "text": "杯身带有提手",
+        "anchor": 2.5,
+        "query": "杯身局部近景，提手结构清晰",
+        "purpose": "用细节作证",
+        "duration": 3,
+        "motion": "push",
+        "transition": "slideleft",
+        "effect": "detail",
+        "overlap": 6,
+        "generated": null,
+        "scene_prompt": ""
+      },
+      {
+        "source": 3,
+        "text": "三种颜色，一次看全",
+        "anchor": null,
+        "query": "三种颜色的随行杯并排同框",
+        "purpose": "展示颜色选择",
+        "duration": 3,
+        "motion": "hold",
+        "transition": "dissolve",
+        "effect": "clean",
+        "overlap": 12,
+        "generated": null,
+        "scene_prompt": ""
+      },
+      {
+        "source": 0,
+        "text": "清晨桌边，也有它的位置",
+        "anchor": null,
+        "query": "清晨办公桌上，随行杯立于电脑旁",
+        "purpose": "落入办公场景",
+        "duration": 4,
+        "motion": "push",
+        "transition": "slideleft",
+        "effect": "clean",
+        "overlap": 8,
+        "generated": "9df9c80850ab4aa79ea506c9a7fd0e17",
+        "scene_prompt": "参照商品图保持随行杯外观与颜色，清晨办公室桌面近景，杯子立于电脑和笔记本旁，侧前方柔光照入，9:16竖构图，主体居中偏下，无人物。"
+      },
+      {
+        "source": 4,
+        "text": "顺手再出发",
+        "anchor": null,
+        "query": "随行杯整体外观与提手同时呈现",
+        "purpose": "回扣顺手出发",
+        "duration": 2,
+        "motion": "pull",
+        "transition": "dissolve",
+        "effect": "clean",
+        "overlap": 10,
+        "generated": null,
+        "scene_prompt": ""
+      }
+    ]
+  },
+  "notes": [
+    "比较了 5 帧，匹配结果不代表已核实商品卖点。",
+    "比较了 5 帧，匹配结果不代表已核实商品卖点。"
+  ],
+  "polished": "9:16开场点出通勤拿取需求，左滑至提手细节，再柔和叠化展示三色同框；随后进入清晨办公桌场景，节奏先快后稳，结尾回扣顺手出发。配轻快音乐、口语旁白与同步字幕。",
+  "match": true,
+  "goal": "为通勤族推荐随行杯，突出提手和三种颜色，给一个清晨办公桌上的场景，转场用左滑和柔和叠化"
+}

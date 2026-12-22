@@ -1,0 +1,450 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/web/icons/layers-subtract.svg"><title>剪序 · 光合短视频</title>
+<link rel="stylesheet" href="/web/style.css?v=guanghe8">
+<link rel="stylesheet" href="/web/workflow.css?v=1">
+<link rel="stylesheet" href="/web/canvas.css?v=3">
+<script defer src="/web/canvas.js?v=202612171838"></script>
+<script defer src="/web/workflow.js?v=20261221process"></script>
+<link rel="stylesheet" href="/web/intake.css?v=20261218board">
+<script defer src="/web/intake.js?v=202612180934"></script>
+<script defer src="/web/studio.js?v=20261219admission"></script>
+<script defer src="/web/library.js?v=20261219admission"></script>
+<script defer src="/web/market.js?v=8"></script>
+<link rel="stylesheet" href="/web/workspace.css?v=4">
+<link rel="stylesheet" href="/web/compare.css?v=3">
+<script defer src="/web/originals.js?v=2"></script>
+<script defer src="/web/compare.js?v=3"></script>
+<link rel="stylesheet" href="/web/records.css?v=5">
+<script defer src="/web/records.js?v=10"></script>
+<script defer src="/web/material-upload.js"></script>
+<script defer src="/web/ledger.js"></script>
+<script defer src="/web/workspace.js?v=8"></script>
+<script defer src="/web/app.js?v=20261221process"></script>
+</head>
+<body>
+<header>
+  <div class="logo"><i data-icon="layers-subtract"></i></div>
+  <strong>剪序</strong><span class="divider"></span>
+  <nav id="workspaceNav" aria-label="主导航">
+    <button id="shelf" aria-controls="libraryPage"><i data-icon="photo"></i>素材库</button>
+    <button id="reviewTab" aria-controls="reviewPage"><i data-icon="clipboard-text"></i>素材清洗</button>
+    <button id="desk" aria-current="page"><i data-icon="scissors"></i>创作台</button>
+    <button id="flowOpen" aria-controls="workflow" aria-expanded="false"><i data-icon="layout-dashboard"></i>生成过程</button>
+    <a class="filmShelf" href="/films/" target="_blank" rel="noopener">成片库 ↗</a>
+    <button id="history" aria-controls="recordsPage"><i data-icon="history"></i>成片记录</button>
+    <button id="ledgerTab" aria-controls="ledgerPage"><i data-icon="circle-check"></i>上架与审核</button>
+    <a id="ghStage" href="/guanghe" target="_blank" rel="noopener" hidden>光合准备 ↗</a>
+  </nav>
+  <div class="spacer"></div>
+  <a id="shopLogin" href="https://creator.guanghe.taobao.com/page/workspace/tb" target="_blank" rel="noreferrer" title="优先使用已登录的店铺，登录失效时由淘宝提示">店铺登录 ↗</a>
+</header>
+<main>
+  <section class="left">
+    <div class="deskHeading">
+      <h1>创作商品视频</h1>
+      <button id="moreTools" aria-expanded="false" disabled><i data-icon="adjustments-horizontal"></i>高级编辑</button>
+    </div>
+    <div class="advancedOnly">
+    <button class="text guideLink" id="guide">选镜与拍摄依据</button>
+    <div id="casting">
+      <label>模特镜头<select id="talent" aria-label="指定模特视频"><option value="">不指定模特视频</option></select></label>
+      <button type="button" id="breakfast">加入早餐模特 · 6 秒</button>
+      <small>Anna Pou / Pexels · 厨房倒牛奶，仅作场景演绎</small>
+      <label class="vision"><input type="checkbox" id="shareCopy">允许将识别出的海报文字发给编剧 AI</label>
+      <small>默认只在本机识别文字和合并同版海报。指定模特请导入有使用权的视频。</small>
+    </div>
+    <details class="tools"><summary>独立创作工具</summary>
+    <div class="heading"><h2>辅助工具</h2><button class="text" id="research">公开依据 ↗</button></div>
+    <nav class="workflows" aria-label="创作工作流">
+      <button data-flow="script"><i data-icon="pencil"></i>AI 剧本</button>
+      <button data-flow="edit"><i data-icon="scissors"></i>剪辑提示词</button>
+      <button data-flow="draw"><i data-icon="photo"></i>绘图提示词</button>
+      <button data-flow="music"><i data-icon="music"></i>生成音乐</button>
+      <button data-flow="voice"><i data-icon="microphone"></i>生成旁白</button>
+      <button id="film"><i data-icon="movie"></i>奶龙的一生</button>
+    </nav>
+    </details>
+    </div>
+    <div class="heading"><h2>商品素材 <small id="count"></small></h2>
+      <div class="assetLinks"><button class="text advancedOnly" id="example">随行杯示例</button>
+      <button class="text" id="pickShelf"><i data-icon="folder"></i>从素材库选择</button></div></div>
+    <div class="sourceTabs">
+      <button id="directPick" aria-pressed="true">自己选素材</button>
+      <button id="autoPick" aria-pressed="false">按商品匹配</button>
+    </div>
+    <div id="libraryScope" hidden>
+      <input id="scope" type="text" aria-label="素材库范围" maxlength="80" placeholder="可选，限定文件名或标签">
+      <button id="pickNow">预选素材</button>
+    </div>
+    <input type="file" id="files" multiple hidden accept=".jpg,.jpeg,.webp,.png,.mp4,.m4v,.mov,.webm">
+    <div id="drop">
+      <div id="assets"></div>
+      <button id="add"><i data-icon="upload"></i><span>点击或拖入商品图片、视频</span></button>
+    </div>
+    <div id="draftOriginals" hidden>
+      <button type="button" id="viewDraft" class="compareAction">原素材记录</button>
+      <label id="keepLine" hidden><input id="keepOriginals" type="checkbox" checked>在本机保留上传原件，方便导出后回看</label>
+    </div>
+    <p id="mediaNote" class="muted"></p>
+    <div class="heading"><h2 id="goalLabel">一句话目标</h2>
+      <button id="help" class="text advancedOnly"><i data-icon="help"></i>怎么写</button></div>
+    <div class="editor">
+      <textarea id="prompt" maxlength="1200" aria-labelledby="goalLabel" placeholder="例如，给通勤族推荐这款随行杯，突出提手设计。"></textarea>
+      <div class="row"><label class="vision advancedOnly"><input type="checkbox" id="autoPlan">AI 润色与分镜</label><small id="chars"></small>
+        <button class="advancedOnly" id="plan"><i data-icon="wand"></i>生成分镜</button></div>
+    </div>
+    <div id="autoControls">
+      <div class="cutOptions">
+        <label>编排<select id="cutMode" aria-label="编排方式">
+          <option value="ai">AI 编导</option><option value="local">本机快剪</option>
+        </select></label>
+        <label>混剪版本<select id="batchSize" aria-label="混剪版本">
+          <option value="1">1 条</option><option value="2">2 条</option><option value="3">3 条</option>
+          <option value="4">4 条</option><option value="5">5 条</option>
+        </select></label>
+      </div>
+      <label id="sharedLine" hidden><input type="checkbox" id="useShared" checked>自动补入匹配的通用片段</label>
+      <label id="confirmLine" hidden><input type="checkbox" id="confirmInputs">我已核实所选素材均为同款</label>
+      <p class="muted" id="cutHint">自动检查画质与重复取材，素材不足时不凑数。</p>
+    </div>
+    <div class="cutActions">
+      <button id="inspectPlan" disabled>先看分镜</button>
+      <button id="render" class="primary" disabled><i data-icon="movie"></i>一键生成视频</button>
+    </div>
+    <label class="vision advancedOnly"><input type="checkbox" id="visual">本机按画面选镜</label>
+    <p class="muted" id="aiNote"></p>
+    <details id="selling" hidden>
+      <summary id="benefit"></summary>
+      <div id="evidence"></div>
+      <p id="review" role="status"></p>
+    </details>
+    <div class="advancedOnly">
+    <div class="heading"><h2>AI 补画面</h2><button class="text" id="artHistory">已生成图片</button></div>
+    <div class="sceneRow">
+      <select id="artMode" aria-label="AI 补画面">
+        <option value="off">只剪现有素材</option>
+        <option value="product">用商品参考图生成场景</option>
+        <option value="atmosphere">用文字生成环境空镜</option>
+      </select>
+      <select id="artCount" aria-label="生成张数" hidden>
+        <option value="1">1 张</option><option value="2">2 张</option><option value="3">3 张</option>
+      </select>
+    </div>
+    <button id="pickRef" hidden>指定商品图或视频帧</button>
+    <p class="muted" id="artNote">可选。用参考图补充使用场景，或生成环境空镜。</p>
+    <h2>成片设置</h2>
+    <div class="mode"><select id="timing" aria-label="剪辑方式">
+      <option value="even">自由剪辑 · 按分镜时长</option>
+      <option value="beat">音乐卡点 · 对齐内置配乐</option>
+      <option value="showcase">TikTok 商品展示 · 6 镜 22 秒</option>
+    </select><button class="text" id="reference">看依据</button></div>
+    <div class="settings">
+      <label>画面比例
+        <select id="ratio"><option value="9:16">9:16 竖屏</option><option value="1:1">1:1 方形</option>
+        <option value="16:9">16:9 横屏</option><option value="3:4">3:4 竖屏</option></select>
+      </label>
+      <label>目标时长（秒）<input type="number" id="seconds" min="5" max="60" value="15"></label>
+      <label>画面适配<select id="fit"><option value="cover" selected>全屏铺满（默认）</option><option value="contain">保留全图（纯色补边）</option></select></label>
+    </div>
+    <div class="toggles">
+      <label><input id="subtitles" type="checkbox" checked>字幕</label>
+      <label><input id="voice" type="checkbox" checked>中文女声</label>
+      <label><input id="music" type="checkbox" checked>轻快配乐</label>
+    </div>
+    <p class="muted">原视频静音。剪辑时自动匹配配音与画面时长。</p>
+    </div>
+    <div id="attached"></div>
+  </section>
+  <section class="center">
+    <div class="heading previewHead"><h2>成片预览</h2>
+      <button class="text" id="seeExamples"><i data-icon="player-play"></i>实拍示范</button></div>
+    <div class="clipBar"><select id="previewPick" aria-label="选择预览成片" hidden></select><small id="previewLabel"></small></div>
+    <div id="usage"></div>
+    <div class="stage">
+      <div id="studioStatus" role="status" hidden></div>
+      <video id="player" playsinline controls preload="metadata" aria-label="成片预览"></video>
+      <div id="empty" hidden><i data-icon="movie"></i><p>剪辑完成后，在这里预览</p></div>
+      <div id="loading" hidden><b id="progressText"></b><progress max="100" value="0"></progress>
+        <small>请保持剪辑服务运行</small></div>
+    </div>
+    <div class="row foot"><small id="format"></small>
+      <button id="inspectClip" hidden><i data-icon="layout-dashboard"></i>生成过程</button>
+      <a id="download" download><i data-icon="download"></i>保存 MP4</a></div>
+  </section>
+  <section class="right advancedOnly">
+    <div class="heading"><h2>分镜脚本 <small id="shotCount"></small></h2>
+      <button class="text" id="append"><i data-icon="plus"></i>添加镜头</button></div>
+    <details id="treatment" hidden open>
+      <summary>AI 润色后的剪辑提示词</summary>
+      <textarea id="polished" maxlength="1200" aria-label="润色后的剪辑提示词"></textarea>
+      <button class="text" id="replan">用修改稿重新规划</button>
+    </details>
+    <div id="shots"></div>
+    <p class="muted" id="notes" role="status"></p>
+  </section>
+</main>
+<div id="ledgerPage" role="main" aria-labelledby="ledgerTab" hidden>
+  <div class="ledgerTitle">
+    <h1>上架与审核</h1>
+    <span id="ledgerSource" role="status"></span>
+    <button id="ledgerReload">刷新本机</button>
+    <a id="ledgerSync" href="https://creator.guanghe.taobao.com/page/workspace/tb" target="_blank" rel="noreferrer">同步光合作品 ↗</a>
+  </div>
+  <div id="ledgerStats" aria-label="按上架及审核结果筛选"></div>
+  <div class="ledgerTools">
+    <input type="search" id="ledgerQuery" placeholder="搜商品、商品 ID、成片或视频 ID" aria-label="搜索上架记录">
+    <select id="ledgerShop" aria-label="按店铺筛选"></select>
+    <span id="ledgerCount"></span>
+  </div>
+  <div class="ledgerTable">
+    <table><thead><tr><th>店铺与商品</th><th>成片 / 光合作品 ID</th><th>发布与上架</th><th>淘宝审核</th><th>操作</th></tr></thead>
+    <tbody id="ledgerRows"></tbody></table>
+  </div>
+</div>
+<div id="reviewPage" role="main" aria-labelledby="reviewTab" hidden></div>
+<div id="libraryPage" role="main" aria-labelledby="libraryHeading" hidden>
+  <div class="libraryTop">
+    <h1 id="libraryHeading">素材库</h1>
+    <a class="text" href="/shots/" target="_blank" rel="noopener">镜头检索 ↗</a>
+    <button class="text" id="libraryReview">清洗与复核</button>
+    <div id="libraryStatus" class="intakeStatus" role="status"></div>
+    <div id="libraryTools" class="intakeToolbar"></div>
+  </div>
+  <div>
+    <div id="analysisBar" hidden>
+      <strong>原声与字幕分析</strong>
+      <progress id="analysisMeter" aria-label="本机原声与字幕分析"></progress>
+      <button class="text" id="analysisCount" title="查看已分析的素材"></button>
+      <button class="text" id="analysisLeft"></button>
+      <button class="text" id="analysisNames" title="所有字幕品名线索，包含待核对项"></button>
+      <button class="text" id="analysisApplied" title="仅查看字幕补充或纠正的检索标签，保留原始记录"></button>
+      <button class="text" id="analysisCheck"></button>
+      <span id="analysisNow" role="status"></span>
+      <span id="analysisError" role="alert" hidden></span>
+      <button id="analysisToggle" class="text" hidden></button>
+    </div>
+    <div id="astraBar" hidden>
+      <strong>Astra 6.3</strong>
+      <progress id="astraProgress" aria-label="商品核验进度"></progress>
+      <span id="astraSummary" role="status"></span>
+      <button id="astraRefresh" class="text">更新列表</button>
+      <button id="astraToggle" class="text" hidden>暂停核验</button>
+    </div>
+    <div id="libraryReport" class="intakeReport" aria-live="polite"></div>
+  </div>
+  <div id="libraryLayout">
+    <aside class="libraryRail">
+      <h2>素材分类</h2>
+      <nav id="libraryTree" class="libraryTree" aria-label="按分类浏览素材"></nav>
+    </aside>
+    <div class="libraryCenter">
+      <div id="libraryFilters" class="assetFilters"></div>
+      <div class="librarySummary">
+        <p id="libraryNote" role="status"></p>
+        <button id="libraryRefresh" class="text"><i data-icon="refresh"></i>刷新</button>
+      </div>
+      <div id="libraryGrid" aria-label="素材列表"></div>
+      <div>
+      <div id="cutTray" hidden>
+        <details><summary id="cutSummary"></summary><div id="cutOrder"></div></details>
+        <button id="clearCuts" class="text">清空片段</button>
+        <button id="exportCuts" class="primary">导出无声片段</button>
+      </div>
+      <div id="libraryActions">
+        <span id="librarySelected"></span>
+        <button id="libraryClear" class="text">取消选择</button>
+        <button id="libraryApply" class="primary">带回创作台</button>
+      </div>
+      </div>
+    </div>
+    <aside id="libraryInspector" aria-label="素材预览和详情"></aside>
+  </div>
+</div>
+<div id="recordsPage" role="main" aria-labelledby="recordsHeading" hidden>
+  <div class="recordsTop">
+    <h1 id="recordsHeading">成片记录</h1><button id="recordsDetails" aria-expanded="false" aria-controls="recordDetails">展开详情</button>
+    <nav id="recordsTabs" aria-label="选择成片分类">
+      <button data-category="all" aria-pressed="true">全部成片 <span></span></button>
+      <button data-category="examples" aria-pressed="false">实拍示范 <span></span></button>
+      <button data-category="passed" aria-pressed="false">初检通过 <span></span></button>
+      <button data-category="issues" aria-pressed="false">未通过检查 <span></span></button>
+    </nav>
+    <div class="recordsFilters">
+      <label class="recordsFind">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+          <circle cx="10" cy="10" r="7"></circle><path d="M15 15l6 6"></path>
+        </svg>
+        <input id="recordsQuery" type="search" aria-label="搜索成片或原文件名" placeholder="搜索成片或原文件名" maxlength="150">
+      </label>
+      <select id="recordsSource" aria-label="按素材来源筛选">
+        <option value="">全部来源</option><option>素材库</option><option>上传</option><option value="生成">AI 生成</option>
+      </select>
+      <button id="reviewStats" title="光合审核通过率目标为严格超过 95%">审核统计</button>
+      <button id="recordsRefresh" title="刷新成片记录" aria-label="刷新成片记录"><i data-icon="refresh"></i></button>
+    </div>
+  </div>
+  <div id="recordsBody">
+    <div class="recordsRail">
+      <div class="railHead"><span id="recordsTotal" aria-live="polite"></span>
+        <button id="recordsSort" class="text">最新优先<i data-icon="arrow-down"></i></button>
+      </div>
+      <div id="recordsRows" aria-label="成片列表"></div>
+      <button id="recordsReference" hidden>查看光合参考片 · 黑豆早餐</button>
+    </div>
+    <div class="recordsViewer">
+      <div class="recordsTitle">
+        <button id="recordsBack" class="text">← 列表</button>
+        <h2 id="recordsName">成片预览</h2><span id="recordsStatus" class="statusBadge" hidden></span>
+      </div>
+      <div class="recordsStage">
+        <video id="recordsPlayer" aria-label="播放选中成片" playsinline controls preload="metadata" hidden></video>
+        <div id="recordsMessage" role="status">正在读取成片…</div>
+      </div>
+      <div id="recordsWarning" hidden></div>
+      <div class="recordsActions">
+        <span id="recordsFormat"></span>
+        <button id="recordsRun" hidden>重新生成</button>
+        <button id="recordsFlow" hidden><i data-icon="layout-dashboard"></i>生成过程</button>
+        <a id="recordsSave" class="primary" download hidden><i data-icon="download"></i>保存 MP4</a>
+      </div>
+    </div>
+    <div class="recordsInfo" id="recordDetails">
+      <div class="infoHeading"><h2>素材来源</h2><small id="recordsCount"></small></div>
+      <div id="mixVersions" hidden></div>
+      <div id="recordsUsage"></div>
+      <div id="inspectionSummary" hidden></div>
+      <div class="infoHeading"><h2>逐镜来源</h2><small>点击镜头定位</small></div>
+      <div id="recordsShots"></div>
+    </div>
+  </div>
+</div>
+<aside id="workflow" aria-label="工作流" hidden>
+  <div class="flowHead">
+    <div class="heading"><h2>生成过程</h2><select id="flowPick" aria-label="切换工作流成片" hidden></select><small id="flowTime"></small><button id="flowAction" hidden>调整分镜</button>
+      <button class="text" id="flowClose" aria-label="返回创作台" title="返回创作台"><i data-icon="x"></i></button>
+    </div>
+    <div id="flowStatus" role="status"></div>
+    <nav id="flowTabs" aria-label="查看生成步骤">
+      <button data-page="graph" aria-pressed="true">全流程</button>
+      <button data-page="plan" aria-pressed="false">选材与规划</button>
+      <button data-page="art" aria-pressed="false">AI 生图</button>
+      <button data-page="movie" aria-pressed="false">成片核对</button>
+    </nav>
+  </div>
+  <div id="flowBody" tabindex="0"></div>
+</aside>
+<div id="notice" role="status" hidden></div>
+<dialog id="originalLog" aria-labelledby="logTitle">
+  <div class="compareTop">
+    <div><h2 id="logTitle">原素材记录</h2><p id="logSummary"></p></div>
+    <button type="button" id="endLog" aria-label="关闭原素材记录" class="text"><i data-icon="x"></i></button>
+  </div>
+  <div class="originalGrid">
+    <div id="originalRows" aria-label="原素材列表"></div>
+    <section id="originalDetail" aria-label="原件及取材时间"></section>
+  </div>
+</dialog>
+<dialog id="comparison" aria-labelledby="compareTitle">
+  <div class="compareTop">
+    <div><h2 id="compareTitle">原片与成片对比</h2><p id="compareBrief"></p></div>
+    <button id="endCompare" aria-label="关闭对比" class="text"><i data-icon="x"></i></button>
+  </div>
+  <div class="compareGrid">
+    <div class="comparePlayers">
+      <div class="compareSide">
+        <div class="sideLabel"><strong>素材库原片</strong><small id="originalDuration"></small></div>
+        <div class="compareFrame">
+          <video id="originalClip" aria-label="素材库原片" muted playsinline preload="auto"></video>
+          <img id="originalStill" alt="素材库原图" hidden>
+          <p id="originalMissing" hidden></p>
+        </div>
+        <div class="sideCaption" id="originalFile"></div>
+        <small id="originalRange"></small>
+      </div>
+      <div class="compareSide">
+        <div class="sideLabel"><strong>剪辑成片</strong><small id="editedDuration"></small></div>
+        <div class="compareFrame"><video id="editedClip" controls playsinline preload="auto" aria-label="剪辑成片"></video></div>
+        <div class="sideCaption" id="editedLabel"></div>
+        <small id="editedRange"></small>
+      </div>
+      <div class="compareControls">
+        <button id="syncPlay" class="primary">联动播放</button>
+        <button id="watchOriginal">单独看完整原片</button>
+        <a id="sourceLink" target="_blank" rel="noopener" hidden>打开原文件 ↗</a>
+      </div>
+      <div id="compareHint" role="status"></div>
+    </div>
+    <div class="compareIndex">
+      <div id="usedFiles"></div>
+      <h3>逐镜对照</h3>
+      <div id="compareShots"></div>
+    </div>
+  </div>
+</dialog>
+<dialog id="dialog"><div class="heading"><h2 id="dialogTitle"></h2>
+  <button class="text" id="close" aria-label="关闭"><i data-icon="x"></i></button></div>
+  <div id="content"></div>
+</dialog>
+<template id="researchInfo">
+  <p>公开指南提供方法。分镜数、时长、配器和提示词模板由本软件设定。</p>
+  <p><a href="https://www.adobe.com/creativecloud/video/discover/storyboarding.html" target="_blank" rel="noreferrer">Adobe · 分镜设计 ↗</a><br>剧本拆成可见的动作、景别和配音。把镜头清单作为素材准备和剪辑的依据。</p>
+  <p><a href="https://docs.cloud.google.com/gemini/platform/models/video/video-gen-prompt-guide?hl=en" target="_blank" rel="noreferrer">Google Cloud · 视频提示词指南 ↗</a><br>提示词按主体、动作、环境、镜头运动等要素组织。这里只参考提示词写法，未接入 Google 视频生成服务。</p>
+  <p><a href="https://learningmusic.ableton.com/make-beats/beat-and-tempo.html" target="_blank" rel="noreferrer">Ableton · 节拍与速度 ↗</a><br>用 BPM 控制节奏。本机程序生成旋律、和弦和鼓点，按实际速度安排剪辑点。四种配器为本项目自制。</p>
+  <p><a href="https://github.com/k2-fsa/sherpa/blob/master/docs/source/onnx/tts/pretrained_models/vits.rst" target="_blank" rel="noreferrer">sherpa-onnx · 语音合成 ↗</a><br>独立旁白使用本机中英文 MeloTTS 模型。逐镜自动配音使用 Windows 中文语音。</p>
+  <p><a href="https://ffmpeg.org/ffmpeg-filters.html#xfade" target="_blank" rel="noreferrer">FFmpeg · 镜头过渡 ↗</a><br>在本机执行叠化、滑动、擦除、闪白等转场，时长由分镜指定。3 至 15 帧是本软件的可调范围。</p>
+  <p>AI 剧本与提示词通过指定的 106.52.53.162 接口发起文本请求。「绘图提示词」只输出文字。主界面「AI 补画面」会实际生成静态图。商品模式只发送你选定的参考帧和文字，空镜模式仅发文字。</p>
+</template>
+<template id="creativeTool">
+  <div id="flowBody">
+    <p id="flowDesc"></p>
+    <textarea id="idea" aria-label="本次创作要求" maxlength="1200"></textarea>
+    <div class="flowFields">
+      <label>模型<select id="model"></select></label>
+      <label>风格<select id="style"></select></label>
+      <label>时长（秒）<input id="duration" type="number" min="5" max="60"></label>
+      <label>速度（BPM）<input id="bpm" type="number" min="60" max="180" value="110"></label>
+      <label>语速倍率<input id="speed" type="number" min=".75" max="1.3" step=".05" value="1"></label>
+    </div>
+    <p class="muted" id="privacy"></p>
+    <div class="row"><button id="execute" class="primary">生成</button><span id="feedback" role="status"></span></div>
+    <div id="deliverable" hidden>
+      <audio id="soundPlayer" controls hidden></audio>
+      <textarea id="writing" aria-label="生成结果" readonly hidden></textarea>
+      <div class="row"><a id="saveWork" download>下载</a><button id="applyWork">用于剪辑</button></div>
+    </div>
+  </div>
+</template>
+<template id="instructions">
+  <p>在「自己选素材」导入图片或视频，或在顶部「素材库」上传视频，系统自动打商品标签。在「按商品匹配」输入商品名或标签可限定检索范围，点击「预选素材」可以在生成前检查候选。</p>
+  <p>「AI 补画面」可用文字生成空镜，也可先指定一张商品图或一帧视频。AI 规划只列出场景，点击单镜生成或一键剪辑才会请求生图。如已生成，直接在「已生成图片」选择复用。</p>
+  <p>开启「AI 润色与分镜」，输入一句目标，例如「给上班族推荐这款杯子，突出提手」。点「AI 规划」可检查剪辑提示词、每镜作用、画面和台词。点「一键剪辑」会复用已有分镜，没有分镜时会自动规划。修改润色稿后点「用修改稿重新规划」或「一键剪辑」会再次调用模型。</p>
+  <h3>手动模式</h3>
+  <p>开启「本机按画面选镜」，用「画面：」描述每个镜头，用顿号分隔。图片和视频抽帧在本机比对，无须改文件名。建议把画面和台词分开写。</p>
+  <blockquote>剪一条 9 秒竖屏视频，配乐卡点。<br>画面：三只不同颜色的水杯、杯盖上的提环特写、一只橙色水杯。<br>“三种颜色”“提手细节”“出门带上它”</blockquote>
+  <p>也支持「先…再…最后…」。没有画面描述时尝试用文案匹配。关闭该选项可按素材文件名匹配，写「按导入顺序」可保留原顺序。</p>
+  <blockquote>剪一条 15 秒竖屏视频，先展示上身，再展示面料细节，最后看全身。加女声和配乐。<br>“春天的第一件衬衫”“看看领口的走线”“你会怎么搭？”</blockquote>
+  <p>每组双引号内的内容作为一句字幕和配音。也可以写「卖点」并用顿号分隔。剪辑时会先调整镜头和语速，必要时自动延长成片，保留完整台词。</p>
+  <p>自由模式支持 5–60 秒的目标时长、竖屏、横屏、方形、3:4、指定镜头数（例如 5 个镜头）、卡点、无字幕、无配音、无音乐和静音。商品展示模板预设为 22 秒。</p>
+  <p>点击「生成分镜」会重新按提示词排镜头并覆盖手动分镜。随后可以修改设置、替换素材和调整顺序。也可直接点击「一键剪辑」。</p>
+  <p>本机按图片和视频抽帧与描述的相似度推荐素材，可能漏掉短暂动作。照片可缓推、缓拉或静止，过短的视频末帧停留补足时长。支持 JPG、PNG、WebP、MP4、MOV、M4V、WebM，最多 24 份，合计 1 GB，单条视频最长 10 分钟。</p>
+</template>
+<template id="sources">
+  <p>以下是公开资料中的示例和建议。各平台的投放要求需要单独核对。点击资料名可打开原文。</p>
+  <h3>选镜与拍摄</h3>
+  <p><a href="https://ads.tiktok.com/business/library/TikTok_SMB_Creative_Playbook_Holiday_Edition.pdf#page=16" target="_blank" rel="noreferrer">TikTok 商家创意手册 · 第 14、16 页 ↗</a>
+  <br>商品展示示例采用自然光、纯色背景。下表按第 16 页的六镜示例整理，时长列是原文范围。</p>
+  <table><thead><tr><th>画面任务</th><th>拍摄景别</th><th>示例时长</th></tr></thead><tbody id="shotGuide"></tbody></table>
+  <p>软件取各段范围中点，共 22 秒。可按文件名或画面相似度预排，景别和动作仍需人工确认。没有对应素材时，请补拍或替换。</p>
+  <p><a href="https://github.com/OFA-Sys/Chinese-CLIP" target="_blank" rel="noreferrer">Chinese-CLIP · 中文图文检索 ↗</a><br>开启画面选镜后，按中文描述比较素材的画面。分镜中显示的是用于匹配的抽帧时间点，实际截取的片段会包含该时间点。</p>
+  <p><a href="https://www.adobe.com/creativecloud/video/production/cinematography/camera-shots-and-angles.html" target="_blank" rel="noreferrer">Adobe · 镜头景别与拍摄角度 ↗</a><br>横摇是水平转动机位展示空间，跟拍是让摄影机随主体移动。以随行杯为例，可横摇展示一排颜色，或跟着手提杯子的动作拍摄。这两个用法是本项目的举例。</p>
+  <h3>开场与节奏</h3>
+  <p><a href="https://ads.tiktok.com/help/article/creative-best-practices?lang=zh" target="_blank" rel="noreferrer">TikTok · 效果广告创意最佳实践 ↗</a><br>建议前 3 秒说清内容主张，前 6 秒吸引注意。这个建议针对开场，没有规定每个镜头都要 3 秒。</p>
+  <p><a href="https://helpx.adobe.com/premiere/mobile/audio-editing/use-beat-detection-for-music-synced-edits.html" target="_blank" rel="noreferrer">Adobe Premiere · 节拍标记与剪辑 ↗</a><br>可以把剪辑点对齐音乐节拍。软件按所选配乐的 BPM 对齐切点。自由模式使用分镜时长，未指定时均分。</p>
+  <p><a href="https://www.scenedetect.com/docs/0.6.7/api.html" target="_blank" rel="noreferrer">PySceneDetect · ContentDetector ↗</a><br>导出时根据帧间变化寻找切镜点，优先截取时长足够的连续镜头。亮度和细节评分是本地筛选方法，无法判断商品功效或具体动作。</p>
+</template>
+</body></html>
+

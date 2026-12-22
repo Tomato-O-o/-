@@ -1,0 +1,123 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { select, cut, inventory, subject, trialSources } = require('../web/assist-cut.js');
+
+const itemId = '1107300200225';
+const product = { itemId, name: '正宗锦大手工花生牛轧糖500g' };
+const base = { id: 'c'.repeat(64), name: '原片.mp4', usage: '导入授权', video: true,
+  ids: [], process: { indexState: 'ready' }, category: '牛轧糖', labels: ['牛轧糖'], choices: [{ id: itemId }] };
+const exact = { ...base, bound: itemId };
+const cache = () => {
+  const map = new Map();
+  return { getItem: name => map.get(name), setItem: (name, key) => map.set(name, key), removeItem: name => map.delete(name) };
+};
+
+test('fallback selects corroborated originals, excluding weak, unrelated or held footage', () => {
+  const row = { ...base, selectedMatch: { tier: '高优候选', itemId, strong: true },
+    sourceFit: { trial: true, corroborated: true } };
+  const pair = [row, { ...row, id: 'b'.repeat(64) }];
+  const visual = { ...row, sourceFit: { trial: true, corroborated: false } };
+  const conflict = { ...row, sourceFit: { trial: false, corroborated: false } };
+  assert.deepEqual(trialSources([visual, conflict, ...pair, { ...row, state: '暂缓' }], itemId), pair);
+  assert.deepEqual(trialSources([visual, conflict], itemId), [visual]);
+  assert.deepEqual(trialSources(pair, '123456789'), []);
+});
+
+test('only one same-product group enters a real edit, never unrelated, held or unavailable footage', () => {
+  const invalid = [{ bound: '20000000001' }, { conflict: true }, { ids: ['20000000001'] }, { state: '暂缓' },
+    { state: '已解除' }, { state: '需重审' }, { process: { indexState: 'queued' } }, { usage: '' }];
+  assert.deepEqual(select([base, ...invalid.map(change => ({ ...exact, ...change })), exact], product),
+    { exact: true, rows: [exact] });
+  assert.equal(select([{ ...base, ids: [itemId], group: '牛轧糖-' + itemId }], product).exact, true);
+  assert.deepEqual(select([base], product), { exact: false, rows: [base] });
+});
+
+test('ingredient and other sweet snacks never trigger an automatic nougat edit', () => {
+  const other = ['花生', '沙琪玛', '雪花酥', '奶粉'].map(category => ({ ...base, category, labels: [category] }));
+  assert.deepEqual(select(other, product).rows, []);
+  assert.equal(subject(other, product), '牛轧糖');
+  assert.deepEqual(select([{ ...base, choices: [{ id: itemId, risk: '配料' }] }], product).rows, []);
+});
+
+test('local-only selection cannot generate an uploadable job even with an exact match', async t => {
+  const storage = cache();
+  let posts = 0;
+  t.mock.method(global, 'fetch', async (path, options) => {
+    if (options.method === 'POST') {
+      assert.equal(path, '/assist/jobs');
+      posts += 1;
+      assert.equal(JSON.parse(options.body.get('brief')).preview_only, true);
+      assert.equal(JSON.parse(storage.getItem('assist-active')).localOnly, true);
+      return Response.json({ job_id: options.headers['X-Workflow-Id'] });
+    }
+    if (path.startsWith('/jobs/')) {
+      return Response.json({ state: 'ready', file: '成片-' + path.split('/').pop() + '.mp4' });
+    }
+    return Response.json({ groups: [itemId], materialIds: [base.id] });
+  });
+  const result = await cut({ ...product, localOnly: true }, { exact: true, rows: [exact] },
+    () => {}, () => true, storage);
+  assert.equal(result.verified, false);
+  assert.equal(posts, 1);
+});
+
+test('do not infer a store across shops or accept a renamed product', async t => {
+  let multi = true;
+  t.mock.method(global, 'fetch', async path => Response.json(path === '/materials/status' ?
+    { shops: multi ? ['甲', '乙'] : ['甲'] } : { products: { [itemId]: { name: '其他商品' } } }));
+  await assert.rejects(inventory(product), /店铺/);
+  multi = false;
+  await assert.rejects(inventory(product), /变化/);
+});
+
+test('a lost job response is recovered without a second export, and stale selections stop before render', async t => {
+  let exports = 0;
+  let active = true;
+  const storage = cache();
+  t.mock.method(global, 'fetch', async (path, options) => {
+    if (path === '/assist/jobs' && options.method === 'POST') {
+      const brief = JSON.parse(options.body.get('brief'));
+      assert.ok(brief.local_cut && !brief.fill_from_library && !brief.preview_only);
+      assert.equal(options.body.get('itemId'), itemId);
+      exports += 1;
+      throw new Error('connection reset');
+    }
+    if (path.startsWith('/jobs/')) {
+      return Response.json({ state: 'ready', file: '成片-20261221-110000-' + path.split('/').pop() + '.mp4' });
+    }
+    assert.ok(path.startsWith('/guanghe/'));
+    return Response.json({ groups: [itemId], materialIds: [base.id] });
+  });
+  const run = () => cut(product, { exact: true, rows: [exact] }, () => {}, () => active, storage);
+  assert.ok((await run()).verified);
+  assert.ok((await run()).verified);
+  active = false;
+  assert.equal(await cut(product, { exact: true, rows: [exact] }, () => {}, () => active, cache()), undefined);
+  assert.equal(exports, 1);
+});
+
+test('one submission uses the returned job_id and never polls another task', async t => {
+  const paths = [];
+  let mismatch = false;
+  t.mock.method(global, 'fetch', async (path, options) => {
+    paths.push(path);
+    if (path === '/assist/jobs') {
+      const id = options.headers['X-Workflow-Id'];
+      assert.match(id, /^[0-9a-f]{32}$/);
+      return Response.json({ job_id: mismatch ? 'wrong' : id, state: 'running' }, { status: 202 });
+    }
+    if (path.startsWith('/jobs/')) {
+      assert.equal(options.method, undefined);
+      return Response.json({ state: 'ready', file: '成片-20261221-110000-' + path.split('/').pop() + '.mp4' });
+    }
+    return Response.json({ groups: [itemId], materialIds: [base.id] });
+  });
+  const run = () => cut(product, { exact: true, rows: [exact] }, () => {}, () => true, cache());
+  const movie = await run();
+  assert.deepEqual(paths, ['/assist/jobs', '/jobs/' + movie.key, '/guanghe/' + movie.key]);
+  mismatch = true;
+  await assert.rejects(run(), /任务编号不一致/);
+  assert.equal(paths.length, 4);
+});

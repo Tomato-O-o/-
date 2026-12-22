@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>剪序 · 素材商品复核</title>
+  <link rel="stylesheet" href="/web/materials.css">
+  <script defer src="/web/intake.js"></script>
+  <script defer src="/web/material-upload.js"></script>
+  <script type="module" src="/web/materials.js"></script>
+</head>
+<body>
+<header>
+  <strong>剪序</strong><h1>素材清洗与商品复核</h1>
+  <select aria-label="本店" id="shop"></select>
+  <span id="inventory"></span>
+  <span class="lock">仅本机 · 发布已关闭</span>
+  <input id="files" hidden multiple type="file" accept=".mp4,.m4v,.webm,.mov">
+  <button id="import">导入素材</button>
+  <button id="sync">重新匹配</button>
+  <a id="editor" target="_blank" rel="noopener" href="/" hidden>进入自动剪辑 ↗</a>
+</header>
+<div id="cleanSteps" aria-label="选中素材的清洗过程" hidden></div>
+<div id="notice" role="status">正在读取本店商品…</div>
+<div id="report" aria-live="polite"></div>
+<div id="batchActions" hidden>
+  <button id="continueUpload">继续导入未发送的文件</button>
+  <button id="checkUpload">仅核对本批，不重传</button>
+  <button id="dismissUpload">清除本批显示</button>
+</div>
+<nav id="stats" aria-label="复核状态"></nav>
+<main>
+  <section id="queue">
+    <div class="queueHead"><h2><span id="queueLabel">素材队列</span> <small id="count"></small></h2>
+    <button id="recent" aria-pressed="false">手动导入</button></div>
+    <input type="search" id="filter" aria-label="筛选素材" placeholder="搜文件名、品名、商品 ID">
+    <label class="quick"><input type="checkbox" id="single">只看有 1 个优先候选的待复核素材 <small id="singleCount"></small></label>
+    <div id="rows"></div>
+    <footer><button id="prev">上一页</button><small id="page"></small><button id="next">下一页</button></footer>
+  </section>
+  <section id="preview" hidden>
+    <div class="clipSteps" role="group" aria-label="逐条复核">
+      <button type="button" id="previousClip" title="上一条（←）">← 上一条</button>
+      <span id="clipPosition" aria-live="polite"></span>
+      <button type="button" id="nextClip" title="下一条（→）">下一条 →</button>
+    </div>
+    <h2 id="name"></h2>
+    <video controls playsinline preload="metadata" id="player"></video>
+    <img hidden id="still" alt="商品原图">
+    <small id="analysisDetail"></small>
+    <strong id="why"></strong>
+    <p id="clues"></p>
+    <p id="last"></p>
+    <details><summary>哪些素材能自动绑定？</summary>
+    <p>只有一个店铺时，完成索引后核对明确登记的商品 ID、本店当天结果和品名。新文件可命名为「品名_商品ID-真实编号.mp4」。品名或普通数字只作线索。绑定不会更改同款组、授权或成片审核结果。</p></details>
+  </section>
+  <section id="panel" hidden>
+    <h2>本店商品 <small id="matches"></small></h2>
+    <input id="lookup" type="search" aria-label="查本店缓存" placeholder="在本店缓存中补查商品名或 ID">
+    <div id="options"></div>
+    <div id="review">
+      <strong id="selection"></strong>
+      <input id="by" maxlength="40" placeholder="复核人姓名或工号" aria-label="复核人姓名或工号">
+      <input id="note" maxlength="240" placeholder="填写包装、规格、口味或暂缓、解除原因" aria-label="复核说明">
+      <label><input type="checkbox" id="check">已看原片，确认店铺、商品、包装和规格一致</label>
+      <footer>
+        <button id="hold">暂缓</button><button id="clear">解除绑定</button>
+        <button id="bind">确认绑定</button>
+      </footer>
+    </div>
+  </section>
+</main>
+</body>
+</html>

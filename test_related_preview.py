@@ -1,0 +1,158 @@
+import json
+import sqlite3
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from fastapi import HTTPException
+
+import related_preview as rp
+import sku_match
+
+ITEM = "110000000001"
+OTHER = "110000000002"
+
+
+class ReuseTest(unittest.TestCase):
+    def setUp(self):
+        self.raw = {
+            "id": "a" * 64,
+            "name": "零食.mp4",
+            "revision": 1,
+            "video": True,
+            "indexState": "ready",
+            "tags": "已授权",
+            "canonical_product": "苹果干",
+            "canonical_source": sku_match.labels.ASTRA,
+            "product_form": "果干",
+        }
+        self.title = sku_match.profile("新疆苹果干切片")
+        self.img = np.eye(1, 768)[0]
+        self.views = {
+            self.raw["id"]: np.stack([self.img, self.img, np.roll(self.img, 1)])
+        }
+
+    def test_trial_prioritizes_editor_evidence_and_keeps_specific_gap(self):
+        from test_editorial import source
+
+        with patch("clip_evidence.cached", return_value=source("苹果干", ["苹果干"])):
+            self.assertEqual(rp.trial_priority(self.raw, self.title), (5, True))
+        with patch(
+            "clip_evidence.cached", return_value=source("不是苹果干", ["苹果干"])
+        ):
+            self.assertEqual(rp.trial_priority(self.raw, self.title), (-1, False))
+        with patch("clip_evidence.cached", return_value=None):
+            self.assertEqual(rp.trial_priority(self.raw, self.title), (0, False))
+        self.assertIn(
+            "暂缓", rp.source_gap([self.raw], {self.raw["id"]}, self.title, {})
+        )
+        self.assertIn(
+            "具体商品",
+            rp.source_gap(
+                [dict(self.raw, canonical_source="文件名线索")], set(), self.title, {}
+            ),
+        )
+
+    def test_duplicate_requires_consistent_names_and_identical_photo(self):
+        products = {
+            k: {"name": "苹果干", "id": k, "imageUrl": k} for k in (ITEM, OTHER)
+        }
+        with patch.object(rp, "photo", return_value=self.img):
+            self.assertEqual(set(rp.identical("shop", products, ITEM)), {OTHER})
+            products[OTHER]["conflictingTitles"] = True
+            self.assertFalse(rp.identical("shop", products, ITEM))
+            products[OTHER].pop("conflictingTitles")
+        with patch.object(rp, "photo", side_effect=[self.img, np.roll(self.img, 1)]):
+            self.assertFalse(rp.identical("shop", products, ITEM))
+        with patch.object(rp, "photo", return_value=None):
+            self.assertFalse(rp.identical("shop", products, ITEM))
+        products[OTHER]["name"] = "苹果脆片"
+        self.assertFalse(rp.identical("shop", products, ITEM))
+
+    def test_original_evidence_not_previous_listing(self):
+        row = dict(self.raw, canonical_product="苹果脆片", _beforeBinding=self.raw)
+        self.assertEqual(
+            rp.compatible(row, set(), self.title, self.img, self.views), (1.0, 1.0)
+        )
+        self.assertIsNone(
+            rp.compatible(
+                row, set(), sku_match.profile("苹果脆片"), self.img, self.views
+            )
+        )
+        self.assertIsNone(
+            rp.compatible(row, set(), self.title, np.roll(self.img, 1), self.views)
+        )
+        self.assertIsNone(rp.compatible(row, set(), self.title, self.img, {}))
+        self.assertIsNone(
+            rp.compatible(row, {row["id"]}, self.title, self.img, self.views)
+        )
+        for changes in [
+            {"archived": True},
+            {"canonical_source": "旧商品标题"},
+            {"tags": "禁止使用"},
+            {"tags": "已授权 禁止复用"},
+            {"tags": "已授权 商品ID-" + OTHER},
+            {"product_form": "鲜果"},
+            {"canonical_evidence": ["整颗"]},
+        ]:
+            with self.subTest(changes=changes):
+                self.assertIsNone(
+                    rp.compatible(
+                        dict(self.raw, **changes),
+                        set(),
+                        self.title,
+                        self.img,
+                        self.views,
+                    )
+                )
+
+    def test_picker_read_only_with_prior_usage_and_veto(self):
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("create table material_audit(shop,asset,data)")
+        product = rp.material_match.review.Item(id=ITEM, name="新疆苹果干切片")
+        with (
+            patch.object(rp.library, "catalog", return_value=[self.raw]),
+            patch.object(
+                rp.material_match,
+                "edit_links",
+                return_value=({self.raw["id"]: OTHER}, set()),
+            ),
+            patch.object(rp.b, "connect", return_value=db),
+            patch.object(rp.material_match, "shops", return_value=["shop"]),
+            patch.object(rp.service, "scope", return_value="shop"),
+            patch.object(rp.b, "products", return_value={ITEM: product.model_dump()}),
+            patch.object(rp, "photo", return_value=self.img),
+            patch.object(rp.sku_images, "views", return_value=self.views),
+        ):
+            result = rp.picker("shop", product)
+            self.assertEqual(len(result["rows"]), 1)
+            self.assertNotIn("bound", result["rows"][0])
+            self.assertEqual(result["rows"][0]["selectedMatch"]["itemId"], ITEM)
+            self.assertEqual(db.total_changes, 0)
+            db.execute(
+                "insert into material_audit values(?,?,?)",
+                (
+                    "shop",
+                    self.raw["id"],
+                    json.dumps(
+                        {"evidence": {"candidate": ITEM, "verdict": "候选不符"}}
+                    ),
+                ),
+            )
+            self.assertFalse(rp.picker("shop", product)["rows"])
+            self.assertEqual(db.total_changes, 1)
+
+    def test_scope_and_intake(self):
+        with (
+            patch.object(rp.b, "read", return_value={"shop": "shop"}),
+            self.assertRaises(HTTPException) as err,
+        ):
+            rp.picker("other", None)
+        self.assertEqual(err.exception.status_code, 403)
+        with patch.object(rp.material_match, "sync_items") as sync:
+            self.assertEqual(
+                rp.material_match.on_intake(dict(self.raw, samples=0), reuse=True),
+                "按选品实时匹配",
+            )
+            sync.assert_not_called()

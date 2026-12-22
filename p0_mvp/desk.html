@@ -1,0 +1,21 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>剪序 · 镜头检索台</title><link rel="stylesheet" href="./style.css"><script defer src="./desk.js"></script></head>
+<body><header><strong>剪序</strong><span>镜头检索台</span><small>本机镜头库 · 已建索引的原片</small><output id="progress">正在读取…</output></header>
+<main><section id="stats"></section><details id="tasks"><summary>查看处理进度</summary><p id="status"></p></details>
+<form id="filters"><div class="bar"><input id="q" name="q" placeholder="按画面或描述查找，例如 鸡蛋打入玻璃碗" aria-label="语义查询" maxlength="120"><button>检索镜头</button><button type="reset" class="light">清空</button></div>
+<div class="fields">
+<label>主体或容器<input name="subject" placeholder="鸡蛋 玻璃碗"></label>
+<label>标准动作<input name="action" placeholder="如 搅拌"></label>
+<label>前后状态<input name="state" placeholder="如 片状"></label>
+<label>最短（秒）<input name="low" type="number" step=".001" min="0" max="600" placeholder="0"></label>
+<label>最长（秒）<input name="high" type="number" step=".001" min=".001" max="600" placeholder="600"></label>
+<label>画幅<select name="ratio"><option value="">不限</option><option>3:4</option><option>9:16</option><option>1:1</option></select></label>
+<label>授权状态<select name="rights"><option value="">本机可查看</option><option>登记</option><option>同款</option></select></label>
+<label>原片名或 ID<input name="source" placeholder="文件名或编号"></label></div>
+<div class="checks"><label><input type="checkbox" name="only"> 仅看独立可剪候选</label><label><input type="checkbox" name="duplicate"> 对照疑似重复镜头</label><span>原片登记不代表同款。口播时间为估计，使用前请回看。</span></div></form>
+<div class="layout"><section><div class="tools"><strong id="summary" role="status"></strong><button class="light" id="back">上一页</button><button class="light" id="next">下一页</button></div><div id="list"></div></section>
+<aside><div id="empty">选择左侧镜头查看原片及标签</div><div id="detail" hidden>
+<div class="preview"><video id="movie" controls playsinline preload="metadata"></video></div>
+<div class="tools"><button id="replay">回看区间</button><strong id="span"></strong></div><h3 id="filename"></h3><div id="facts"></div>
+<form id="edit"><h3>修正镜头标签</h3><label>主体与工具（空格分隔）<input name="objects" required maxlength="90"></label><label>动作（空格分隔）<input name="actions" required maxlength="90"></label><label><input type="checkbox" name="complete"> 已回看并确认动作完整</label><button>保存并更新检索</button></form>
+</div><p id="msg" role="status"></p></aside></div></main></body></html>

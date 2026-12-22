@@ -1,0 +1,16 @@
+{
+  "name": "jianxu-guanghe",
+  "productName": "剪序光合",
+  "version": "0.1.0",
+  "private": true,
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron . --product-assist",
+    "review": "electron . --batch-review",
+    "materials": "electron . --material-review",
+    "confirmed": "electron . --confirmed-editor",
+    "test": "node --test test.cjs",
+    "test:session": "electron session-smoke.cjs"
+  },
+  "devDependencies": { "electron": "45.8.2" }
+}

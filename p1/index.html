@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>剪序 · 成片检索</title>
+<link rel="stylesheet" href="./app.css">
+<script type="module" src="./app.js"></script>
+</head>
+<body>
+<header><div><b><i>◩</i> 剪序</b><span>成片检索</span></div><small id="shop">本机试点</small></header>
+<main>
+<div class="head"><h1>成片库</h1><span id="stamp"></span></div>
+<nav aria-label="工作区"><button data-view="pick">选品取片</button><button data-view="production" id="stockTab" hidden>后台预生产</button><button data-view="history">历史盘点</button><button data-view="topics">主题与缺口</button></nav>
+<div id="error" role="alert" hidden><span></span> <button id="retry">重试</button></div>
+<section id="pick">
+<div class="filters">
+<label>店铺商品<input list="products" id="term" placeholder="输入商品名称或编号，选择匹配的商品" autocomplete="off"><datalist id="products"></datalist></label>
+<label>画幅<select id="ratio"><option>9:16</option><option>3:4</option><option>1:1</option></select></label>
+<label>最短（秒）<input id="low" type="number" min="5" max="60" value="5"></label>
+<label>最长（秒）<input id="high" type="number" min="5" max="60" value="60"></label>
+<button class="primary" id="search">查找成片</button>
+</div>
+<div id="results" aria-live="polite"></div><video id="media" hidden controls playsinline></video>
+</section>
+<section id="production" hidden>
+  <div class="box">
+    <div class="head"><h2 id="stockTitle">后台预生产</h2><div class="actions"><button id="stockRefresh">刷新</button><button class="primary" id="stockToggle" disabled>读取设置中</button></div></div>
+    <p id="stockStatus" role="status">正在读取队列…</p>
+    <p>按素材自动选题，每天最多尝试 5 个任务，失败也占额度。前台忙时暂缓，暂停后不再开新任务。通用试片仅供预览，未核验商品，不计入直接可用成片。</p>
+  </div>
+  <div class="actions" id="stockFilters"></div>
+  <div id="stockRows"></div>
+</section>
+<section id="history" hidden>
+<div id="stats"></div>
+<div class="tools"><input id="query" aria-label="筛选文件" placeholder="按标题、文件名、来源或问题筛选"><select id="aspect" aria-label="按画幅筛选"><option value="">全部画幅</option><option>9:16</option><option>3:4</option><option>1:1</option><option>其他</option></select><span id="count"></span></div>
+<div id="rows"></div>
+</section>
+<section id="topics" hidden><div id="topicRows"></div></section>
+<footer>本机试剪　·　不上传、不送审、不发布</footer>
+</main></body></html>

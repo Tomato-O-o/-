@@ -1,0 +1,16 @@
+fastapi==0.156.4
+uvicorn==0.54.0
+python-multipart==0.0.32
+pydantic==2.13.4
+Pillow==12.3.0
+pywin32==312
+imageio-ffmpeg==0.6.0
+scenedetect[opencv-headless]==0.6.7.1
+numpy==2.2.6
+opencv-python-headless==4.12.0.88
+onnxruntime==1.22.1
+tokenizers==0.21.4
+requests>=2.32,<3
+rapidocr-onnxruntime==1.4.4
+sherpa-onnx==1.12.39
+sherpa-onnx-core==1.12.39

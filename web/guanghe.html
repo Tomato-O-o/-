@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>光合准备 · 剪序</title>
+<link rel="icon" href="/web/icons/layers-subtract.svg">
+<link rel="stylesheet" href="/web/guanghe.css">
+<link rel="stylesheet" href="/web/guanghe-batch.css">
+<script defer src="/web/guanghe.js"></script>
+<script defer src="/web/assist-cut.js"></script>
+<script defer src="/web/assist.js"></script>
+<script defer src="/web/embedded.js"></script>
+<script defer src="/web/guanghe-batch.js"></script>
+</head>
+<body>
+<header><a href="/" class="brand">剪序</a><a href="/#records">成片记录</a><a href="/#ledger">上架与审核</a><a href="/shots/" target="_blank" rel="noopener">镜头检索 ↗</a><a id="filmShelf" href="/films/" target="_blank" rel="noopener">成片库 ↗</a><strong>光合准备</strong>
+  <button type="button" id="batchMode" aria-pressed="false">批量复核</button>
+  <span class="lock">仅本机草稿 · 发布已关闭</span>
+  <a href="https://creator.guanghe.taobao.com/" target="_blank" rel="noreferrer" id="portal">打开光合后台 ↗</a>
+  <nav id="desktopBar" hidden>
+    <button id="toggleBrowser">收起浏览器</button>
+    <button id="loginTaobao">淘宝登录</button>
+    <button id="showPublish">发视频页</button>
+    <button id="refreshBrowser">刷新</button>
+    <span id="browserState" role="status">正在打开淘宝光合…</span>
+  </nav>
+</header>
+<main>
+<section id="batchTools" hidden>
+  <div class="row">
+    <h2>批量复核</h2>
+    <a href="/web/materials.html" target="_blank" rel="noopener">素材商品复核</a>
+    <input id="batchShop" placeholder="填写本店名称" maxlength="80" aria-label="复核店铺">
+    <button id="loadBatch">读取队列</button>
+    <button id="inspectShop" hidden>打开光合核对店铺</button>
+    <span id="batchSummary"></span>
+    <button id="downloadBatch" disabled>导出复核单</button>
+  </div>
+  <div id="syncTools" class="row" hidden>
+    <input id="batchTerms" aria-label="本店查询词，逗号分隔" placeholder="商品关键词或 ID，用逗号分隔">
+    <button id="makeTerms">按成片生成</button>
+    <label class="tick"><input type="checkbox" id="shopConfirmed">已核对光合店铺</label>
+    <button id="syncBatch" class="primary">查询本店并匹配</button>
+    <button id="stopBatch" hidden>停止查询</button>
+  </div>
+  <p id="batchProgress" role="status"></p>
+  <details id="batchProblems" hidden><summary>查看未完成的查询</summary><div id="batchFailures"></div></details>
+</section>
+<section id="trialPanel" hidden>
+  <div class="split"><h2>单条联测</h2><span>禁止发布</span></div>
+  <p id="trialProduct"></p>
+  <strong id="trialTitle"></strong>
+  <p id="trialDescription"></p>
+  <small>仅测试表单，商品具体规格未核实。光合可能保留上传文件或自动保存草稿。</small>
+  <button type="button" class="primary" id="runTrial">自动关联、上传并填文案</button>
+  <p id="trialStatus" role="status"></p>
+</section>
+<section id="shopPanel" hidden>
+  <div id="assistPanel" hidden>
+    <div class="split"><h2>匹配视频 <span id="matchCount"></span></h2>
+      <button type="button" class="primary" id="pickProduct">选择商品</button>
+    </div>
+    <div id="matchProduct" hidden></div>
+    <div id="uploadNotice" role="status" hidden></div>
+    <div id="matchList"></div>
+    <div id="cutPanel" hidden>
+      <video id="cutPreview" controls playsinline preload="metadata" hidden></video>
+      <button type="button" id="mainOnly" hidden>仅用同款原片，按原设置剪辑</button>
+      <details id="chooseSources">
+        <summary>查看相符原片或指定本次素材</summary>
+        <div class="row"><input id="sourceTerm" aria-label="检索原片" placeholder="商品关键词或原片文件名"><button id="findSources" type="button">查找</button><button id="browseSources" type="button">浏览原片</button></div>
+        <small id="sourceHint" role="status"></small>
+        <div id="sourceRows"></div>
+        <button id="cutSources" class="primary" disabled>用所选原片试剪</button>
+      </details>
+    </div>
+    <label class="tick"><input type="checkbox" id="autoUpload" checked>自动上传并填文案</label>
+    <small>仅使用核对通过的同款视频，发布由你确认。</small>
+    <button type="button" id="assistNext" hidden>下一条</button>
+    <div id="assistState" role="status">自动选用质量分最高的未发布成片，缺片时用同款原片剪辑。</div>
+  </div>
+  <div class="split"><h2>本店商品</h2><div class="shopRead"><button id="readSelected">读取已选</button><button id="readShop">读取候选列表</button></div></div>
+  <div class="row"><input type="search" id="shopQuery" maxlength="100" aria-label="本店商品关键词或 ID" placeholder="商品关键词或 ID"><button id="shopSearch">查本店</button></div>
+  <small id="shopNote" role="status">在右侧登录淘宝后查询。选中候选只会填入剪序草稿。</small>
+  <div id="shopComparison" role="status" hidden></div>
+  <div id="shopResults"></div>
+</section>
+<aside><div class="split"><h2>选择成片</h2><span id="total"></span></div>
+  <select id="batchFilter" aria-label="复核状态" hidden>
+    <option>全部成片</option><option>优先核对</option><option>仅相关商品</option><option>有候选</option><option>多候选</option><option>无候选</option><option>待补查</option>
+    <option>缺少线索</option><option>待复核</option><option>可复核通过</option><option>退回</option>
+    <option>通过</option><option>需重审</option><option>记录异常</option>
+  </select>
+  <input type="search" id="query" placeholder="搜成片、店铺或商品 ID" aria-label="搜索成片">
+  <label class="tick" id="savedLabel"><input type="checkbox" id="saved">只看已关联草稿</label>
+  <div id="list"></div>
+</aside>
+<section id="watch">
+  <div class="split"><h2 id="goal">成片预览</h2><span id="badge"></span></div>
+  <video controls playsinline preload="metadata" id="video"></video>
+  <small id="origin"></small>
+  <div class="split"><h2>封面截帧</h2><a id="coverDownload" download="光合候选封面.jpg">保存封面</a></div>
+  <div id="covers"></div>
+  <details open><summary>送审前检查</summary><ul id="issues"></ul></details>
+  <details><summary>配音与使用提醒</summary><div id="notes"></div></details>
+</section>
+<form id="editor">
+<div id="batchMatches" hidden>
+  <div class="split"><h2>本店候选</h2><strong id="reviewState"></strong></div>
+  <small id="matchNote"></small>
+  <input id="lookupItem" type="search" placeholder="按商品名称或 ID 补查本店缓存" aria-label="补查本店缓存">
+  <div id="matchChoices"></div>
+</div>
+<fieldset id="fields" disabled>
+  <div class="split"><h2>关联淘宝商品</h2><select id="savedItems" aria-label="复用商品"><option value="">复用已存商品</option></select></div>
+  <small id="matches"></small>
+  <label>店铺名称<input id="shop" required maxlength="80" placeholder="与当前光合账号核对"></label>
+  <label for="reference">淘宝 / 天猫商品链接或商品 ID</label>
+  <div class="row"><input id="reference" required maxlength="4096" autocomplete="off" placeholder="粘贴详情页完整链接或数字 ID"><button type="button" id="parse">识别</button></div>
+  <div id="product" hidden class="row"><a id="itemLink" target="_blank" rel="noreferrer"></a><button type="button" data-copy="itemLink">复制 ID</button></div>
+  <div class="pair"><label>商品名称<input id="name" maxlength="100" required></label><label>规格 / 口味<input id="spec" maxlength="150"></label></div>
+  <small id="groups"></small>
+  <label class="tick"><input type="checkbox" id="checked">已在光合核对店铺、可关联商品和实拍规格</label>
+  <label class="tick"><input type="checkbox" id="rights">已确认素材、音乐和出镜人物的使用权</label>
+  <div class="split heading"><h2>视频发布信息</h2><button type="button" id="suggest">从口播提取</button></div>
+  <div class="split"><label for="title">标题 <small id="titleCount"></small></label><button type="button" data-copy="title">复制标题</button></div>
+  <input id="title" maxlength="30" placeholder="概括视频里的商品亮点">
+  <div class="split"><label for="description">描述 <small id="bodyCount"></small></label><button type="button" data-copy="description">复制正文</button></div>
+  <textarea id="description" rows="3" maxlength="1000"></textarea>
+  <div class="pair">
+    <label>发布频道<select id="channel"><option>待确认</option><option>逛逛</option><option>猜你喜欢</option></select></label>
+    <label>创作者声明<select id="declaration"><option>待确认</option><option>内容无需标注</option><option>含AI生成内容</option><option>含虚构演绎内容</option><option>内容为转载</option><option>个人观点，仅供参考</option><option>内容含营销信息</option></select></label>
+  </div>
+  <small id="hint"></small>
+  <div class="actions"><button class="primary" type="submit" id="saveDraft">保存本机草稿</button><button class="primary" type="submit" id="saveAndFill" hidden>保存并填入淘宝</button><button id="manifest" type="button" disabled>导出核对单</button></div>
+  <a id="readyVideo" hidden download>保存经本机核对的 MP4</a>
+  <small id="saveHint">保存本机草稿不会上传视频、写入淘宝草稿或发起投稿。商品可挂状态以光合页面为准。</small>
+</fieldset>
+<p id="message" role="status">正在读取成片…</p>
+<fieldset id="reviewPanel" hidden>
+  <div class="split heading"><h2>人工复核</h2><small>仅记录在本机</small></div>
+  <p id="lastReview"></p>
+  <div id="reviewIssues"></div>
+  <label>复核人<input maxlength="40" id="reviewer" placeholder="姓名或工号"></label>
+  <label>复核意见<textarea maxlength="300" rows="2" id="reviewNote" placeholder="退回、撤回时请填写原因"></textarea></label>
+  <label class="tick"><input id="watched" type="checkbox">已看完整片，核对商品、规格、文案和声明</label>
+  <div class="actions">
+    <button type="button" id="acceptReview" class="primary" disabled>复核通过</button>
+    <button type="button" id="rejectReview">退回修改</button>
+    <button type="button" id="undoReview" hidden>撤回复核</button>
+  </div>
+  <small id="reviewMessage" role="status"></small>
+</fieldset>
+</form>
+</main>
+</body>
+</html>

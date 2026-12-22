@@ -1,0 +1,184 @@
+import tempfile
+import threading
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import numpy as np
+from fastapi import HTTPException
+from fastapi.testclient import TestClient
+
+import app
+import stock_plan as plan
+import stock_queue as q
+from p1 import base as b
+from p1 import server
+
+
+def sources(n=1, ready=True):
+    return {
+        f"主题{i}": [
+            {
+                "ready": ready,
+                "key": str(i),
+                "stamp": "proof",
+                "score": i,
+                "count": 4,
+                "actions": ["切开看看", "装盘"],
+            }
+        ]
+        for i in range(n)
+    }
+
+
+class QueueTests(unittest.TestCase):
+    def setUp(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch.multiple(q, HOME=root, DB=root / "queue.sqlite"))
+        self.enterContext(patch.object(b, "HOME", root))
+        self.enterContext(patch.object(b, "CATALOG", root / "catalog.sqlite"))
+        (root / "S0").mkdir()
+        b.save(root / "S0/对账.json", {"shop": "店"})
+        with b.connect(b.CATALOG, True) as db:
+            db.execute("create table shop_search(shop text)")
+        q.init("店")
+
+    def test_concurrency_and_resume(self):
+        q.refresh("店", sources(6))
+        self.assertIsNone(q.claim("店"))
+        r = q.control("店", 0, "r", True)
+        self.assertEqual(r, q.control("店", 0, "r", True))
+        for args in [(0, "r", False), (0, "another", True)]:
+            with self.assertRaises(HTTPException):
+                q.control("店", *args)
+        with ThreadPoolExecutor(6) as pool:
+            jobs = list(pool.map(q.claim, ["店"] * 6))
+        self.assertEqual(sum(bool(j) for j in jobs), 1)
+        first = next(j for j in jobs if j)
+        q.recover("店")
+        new = q.claim("店")
+        self.assertEqual(new["id"], first["id"])
+        with self.assertRaises(RuntimeError):
+            q.change(first, q.DONE, "迟到")
+        q.change(new, "失败", "技术失败")
+        for _ in range(4):
+            q.change(q.claim("店"), "失败", "失败计入预算")
+        self.assertIsNone(q.claim("店"))
+        self.assertEqual(q.status("店")["used"], 5)
+        q.refresh("店", sources(6))
+        self.assertEqual(len(q.status("店")["rows"]), 6)
+        self.assertIsNone(q.claim("店"))
+
+    def test_supplement_and_isolation(self):
+        q.control("店", 0, "a", True)
+        q.refresh("店", sources(ready=False))
+        self.assertIsNone(q.claim("店"))
+        q.refresh("店", sources())
+        q.refresh("店", sources())
+        job = q.claim("店")
+        self.assertIsNotNone(job)
+        self.assertEqual(len(q.status("店")["rows"]), 1)
+        with self.assertRaises(HTTPException):
+            q.play("别店", job["id"])
+        (q.HOME / (job["id"] + ".mp4")).write_bytes(b"bad")
+        q.recover("店")
+        self.assertIsNone(q.claim("店"))
+        self.assertEqual(q.status("店")["rows"][0]["stage"], "结果未知")
+        with self.assertRaises(HTTPException):
+            q.play("店", job["id"])
+
+    def test_pause_and_resume(self):
+        q.refresh("店", sources())
+        q.control("店", 0, "a", True)
+        old = q.claim("店")
+        q.control("店", 1, "b", False)
+        q.run(old, lambda: True)
+        self.assertIsNone(q.claim("店"))
+        q.control("店", 2, "c", True)
+        new = q.claim("店")
+        self.assertEqual(old["id"], new["id"])
+        self.assertEqual(q.status("店")["used"], 1)
+
+    def test_no_product_or_tags(self):
+        seg = {
+            "multi": True,
+            "support": {"面条": 3, "夹起": 2},
+            "objects": ["面条", "筷子"],
+            "actions": ["夹起"],
+            "start": 0,
+            "end": 3,
+        }
+        with (
+            patch.object(plan.shot_index, "get", return_value=(None, np.eye(512)[:1])),
+            patch.object(
+                plan.clip_evidence,
+                "cached",
+                return_value={"audio": "silent", "ocr": "ready"},
+            ),
+            patch.object(plan.scene_tags, "segments", return_value=[seg]),
+        ):
+            row = {"id": "a" * 64, "seconds": 4}
+            self.assertEqual(len(plan.uploaded(row, "面条")), 1)
+            seg["support"]["夹起"] = 1
+            self.assertFalse(plan.uploaded(row, "面条"))
+            self.assertFalse(plan.uploaded(row, "酱料"))
+
+    def test_stale_and_moved(self):
+        q.refresh("店", sources())
+        q.control("店", 0, "a", True)
+        job = q.claim("店")
+        f = q.HOME / (job["id"] + ".mp4")
+        f.write_bytes(b"test")
+        receipt = {
+            "source": sources()["主题0"][0],
+            "rule": plan.RULE,
+            "qc": {"issues": [], "seconds": 6},
+            "at": b.now(),
+            "plan": [],
+            "sha": b.digest(f),
+        }
+        q.change(job, q.DONE, "测试", receipt)
+        with (
+            patch.object(q, "verify", return_value=(None, 180)),
+            patch.object(q.local_proof, "render") as render,
+        ):
+            self.assertEqual(q.play("店", job["id"]), f)
+            self.assertEqual(q.status("店")["rows"][0]["stage"], q.DONE)
+            render.assert_not_called()
+            f.write_bytes(b"changed")
+            with self.assertRaises(HTTPException):
+                q.play("店", job["id"])
+        with patch.object(plan, "authorized", side_effect=ValueError("撤权")):
+            self.assertEqual(q.status("店")["rows"][0]["stage"], "已失效")
+            with self.assertRaises(HTTPException):
+                q.play("店", job["id"])
+
+    def test_control_api(self):
+        worker = SimpleNamespace(wake=threading.Event(), initialized=True, note="正常")
+        self.enterContext(patch.object(server.app.state, "stock", worker, create=True))
+        client = TestClient(app.app, base_url=app.URL)
+        self.addCleanup(client.close)
+        url = "/films/p1/production"
+        headers = {"X-JX": "1", "Origin": app.URL, "X-Local-Edit": "1"}
+        data = {"shop": "店", "revision": 0, "request": "a" * 32, "enabled": True}
+        self.assertEqual(client.post(url, json=data, headers=headers).status_code, 403)
+        client.get("/films/")
+        self.assertEqual(client.post(url, json=data).status_code, 403)
+        self.assertEqual(
+            client.post(
+                url, json={**data, "shop": "假店"}, headers=headers
+            ).status_code,
+            403,
+        )
+        for wrong in [{"item": "bad"}, {"enabled": 1}, {"revision": -1}, {"path": "x"}]:
+            self.assertEqual(
+                client.post(url, json={**data, **wrong}, headers=headers).status_code,
+                422,
+            )
+        a = client.post(url, json=data, headers=headers)
+        self.assertEqual(a.status_code, 200)
+        self.assertEqual(client.post(url, json=data, headers=headers).json(), a.json())
+        self.assertEqual(client.get(url, params={"shop": "店"}).json()["revision"], 1)
+        self.assertTrue(worker.wake.is_set())

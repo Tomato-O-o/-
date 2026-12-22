@@ -1,0 +1,71 @@
+{
+  "edit": {
+    "seconds": 15,
+    "ratio": "9:16",
+    "voice": true,
+    "music": true,
+    "subtitles": true,
+    "fit": "cover",
+    "timing": "even",
+    "track": null,
+    "narration": null,
+    "shots": [
+      {
+        "source": 0,
+        "text": "通勤杯，怎么带？",
+        "anchor": 2.5,
+        "query": "单只随行杯居中，整体与提手可见",
+        "purpose": "抛出通勤携带问题",
+        "duration": 2,
+        "motion": "pull",
+        "transition": "cut"
+      },
+      {
+        "source": 1,
+        "text": "指尖穿过提手，就能拎走",
+        "anchor": 2.5,
+        "query": "随行杯侧面，提手及连接处突出",
+        "purpose": "用提手回答问题",
+        "duration": 3,
+        "motion": "push",
+        "transition": "cut"
+      },
+      {
+        "source": 2,
+        "text": "喜欢这抹橙吗？",
+        "anchor": null,
+        "query": "橙色杯身局部，标识特写",
+        "purpose": "从杯身颜色引出选择",
+        "duration": 3,
+        "motion": "pull",
+        "transition": "cut"
+      },
+      {
+        "source": 3,
+        "text": "还有绿和蓝，选哪款？",
+        "anchor": null,
+        "query": "三色杯身与各自提手完整同框",
+        "purpose": "集中证明三种颜色",
+        "duration": 3,
+        "motion": "pull",
+        "transition": "cut"
+      },
+      {
+        "source": 4,
+        "text": "明早出门，提上喜欢的颜色",
+        "anchor": null,
+        "query": "单只随行杯整体，提手轮廓清晰",
+        "purpose": "回扣开场完成推荐",
+        "duration": 4,
+        "motion": "push",
+        "transition": "dissolve"
+      }
+    ]
+  },
+  "notes": [
+    "比较了 5 帧，匹配结果不代表已核实商品卖点。"
+  ],
+  "polished": "用“通勤杯怎么带”开场，从整杯切到提手特写。用橙色杯身引出三色同框，结尾叠化到单杯，回到明早出门的场景。配轻快音乐和同步旁白。",
+  "match": true,
+  "goal": "给通勤族推荐随行杯，突出提手和三种颜色"
+}

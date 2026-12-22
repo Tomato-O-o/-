@@ -1,0 +1,38 @@
+#batchMode[aria-pressed=true],#reviewState,#batchSummary{color:var(--lime)}
+#batchMode[aria-pressed=true]{border-color:#73904b;background:#283120}
+#batchTools{grid-column:1/-1;padding:12px 16px}
+.reviewing .lock{font-size:0}
+.reviewing .lock::after{content:"仅本机复核 · 禁止发布";font-size:13px}
+.reviewing:not(.embedded) #watch,.reviewing:not(.embedded) #editor{align-self:start}
+.reviewing:not(.embedded) .brand,.reviewing:not(.embedded) header a[href="/#records"]{display:none}
+#batchTools .row{flex-wrap:wrap}
+#batchTools #batchShop{width:200px}
+#batchSummary{flex:1;font-size:13px}
+#syncTools #batchTerms{flex:1;min-width:180px}
+#syncTools .primary{flex:none}
+#batchProgress,#lastReview{margin:5px 0;font-size:13px;overflow-wrap:anywhere}
+#batchProblems,#reviewIssues,#reviewMessage{color:#f5cd87;font-size:13px;overflow-wrap:anywhere}
+#batchFilter{margin-top:12px;width:100%}
+#batchMatches{padding-bottom:10px;border-bottom:1px solid var(--line);margin-bottom:12px}
+#matchChoices{max-height:174px;overflow:auto;scrollbar-width:thin}
+#matchChoices button{white-space:normal;text-align:left;width:100%;margin:3px 0;overflow-wrap:anywhere}
+#matchChoices strong{color:var(--lime);font-weight:500}
+#matchChoices small{margin:4px 0 0}
+#reviewIssues{max-height:120px;overflow:auto}
+#reviewPanel .actions{margin:10px 0}
+.reviewing #trialPanel,.reviewing #shopPanel,.reviewing #savedItems,.reviewing #matches,
+.reviewing #sessionHint,.reviewing #savedLabel,.reviewing #portal,.reviewing #desktopBar{display:none}
+.reviewing:not(.embedded) main{display:grid;max-width:1640px;margin:0 auto}
+.reviewing:not(.embedded) aside{display:flex;height:calc(100dvh - 102px);top:78px}
+.reviewing:not(.embedded) #editor{display:block;order:0}
+.reviewing:not(.embedded) #watch{order:0}
+.reviewing #list button{padding:8px 9px}
+.reviewing #list small:last-child{color:#e6c78d}
+.reviewing #list .passed small:last-child{color:var(--lime)}
+.reviewing.embedded aside,.reviewing.embedded #watch,.reviewing.embedded #editor{display:none}
+.reviewing.embedded #batchTools .row{align-items:stretch}
+.reviewing.embedded #batchSummary{flex-basis:100%}
+.reviewing.embedded #batchTerms{flex-basis:100%}
+@media(max-width:1060px){.reviewing:not(.embedded) aside{position:static;height:auto}}
+@media(max-width:730px){.reviewing:not(.embedded) main{display:block}}
+.reviewing.emptyQueue main > :is(aside,#watch,#editor){display:none}
