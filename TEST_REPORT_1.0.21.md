@@ -524,3 +524,14 @@ SHA 列为文件摘要前八位。C30–32 属损坏负例，C36 与 C15、C37 �
 空树到 HEAD 检查退出 2，36 个文件如下。
 
 `.demo-tools/test_guide.py`、`.demo-tools/test_ui.py`、`astra_review.py`、`autocut.py`、`autoindex.py`、`director.py`、`engine.py`、`intent.py`、`multiframe.py`、`originals.py`、`p0_mvp/align.py`、`p0_mvp/base.py`、`p0_mvp/groups.py`、`p0_mvp/launch.py`、`p0_mvp/search.py`、`p0_mvp/semantics.py`、`p0_mvp/server.py`、`p0_mvp/vectors.py`、`product_motion.py`、`remix.py`、`scene_tags.py`、`score.py`、`shot_index.py`、`test_autocut.py`、`test_autoindex.py`、`test_delivery.py`、`test_intake.cjs`、`test_preview.py`、`test_remix.py`、`test_scene_edit.py`、`voiceover.py`、`web/index.html`、`启动剪序-同款优先剪辑.cmd`、`启动剪序-工作流版.cmd`、`启动剪序-素材商品复核.cmd`、`启动剪序.cmd`。
+
+## 13. 本机实测版集成 1.0.22（2026-12-23）
+
+用户放行本机安装，开工登记 f477a18。代码基准 218a959，未改业务、测试或审核结论。1.0.21 的安装包、版本描述及安装前程序快照保留在本机历史版本目录。使用原有本机工作区和配置。
+
+- python installer/build.py 1.0.22 和 python installer/check.py --retry-test 退出 0。安装包 187108350 字节，SHA-256 为 `c4f756ba6aa26339ef805d43fe9cbb0a48d21e73cda79e6efc193a11f1be01f1`。新旧包均由旧版本信任的公钥验证签名描述，摘要和大小符合。备份 ZIP 校验通过。
+- 独立目录、端口与桌面配置试装。选品、镜头、成片库、检查更新通过。模拟首启失败退出 47 后第二次启动就绪，用时 5.007 s，未发生第三次拉起，退出后服务已关闭。
+- 用户确认退出，检测旧版已停止后原位安装，退出 0，无需重启 Windows。逐文件比对已安装的 app 和 engine 共 210 个文件，差异 0，多余 0。按打包路径转换复核 engine.py、autocut.py、editorial.py、sku_match.py、stock_queue.py、flowtrace.py、quality.py、web/assist-cut.js 与 218a959 相符。隔离与正式目录分别运行 python -I -B -X utf8 installer/verify_runtime.py --modules-only，均 84/84，无缺失或错误，模型文件校验通过。
+- 从桌面快捷方式启动，目标路径与实际主进程一致，选品自动填表窗口响应。桌面版本和 /desktop-state 两次回读均 1.0.22。/guanghe、/shots/、/films/、/web/assist-cut.js 返回 200，实际脚本摘要与安装文件相同。
+- 中间问题包括额外验签脚本使用隔离解释器找不到用户环境中的 cryptography，改用原构建解释器验签成功。首次合并启动与进程查询命令受策略阻止，未执行，改用已核验的桌面快捷方式正常启动，分开只读检查窗口与本机服务。Git 有 LF/CRLF 提示。静态检查沿用第 12 节范围，历史尾空行未改。
+- 本次仅部署与启动核验，未重跑锁池、未在正式页面代剪、上传或发布，未测试回退安装。第 12 节 14 通过、10 部分验证、2 不通过仍保留。该节耗时和字幕样本属于安装前复测，安装后体验待用户实测。
