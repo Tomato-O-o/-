@@ -13,8 +13,9 @@ from p0_mvp.base import db as server_db
 
 
 class DesktopShots(unittest.TestCase):
-    def test_desktop_search(self):
+    def test_search_access(self):
         client = TestClient(app.app, base_url=app.URL)
+        self.addCleanup(client.close)
         headers = {'Origin': app.URL, 'X-Local-Edit': '1', 'X-JX': '1'}
         route = '/shots/search'
         query = dict(subject='玻璃碗', action='打入鸡蛋', low=2000, high=4000)
@@ -25,6 +26,15 @@ class DesktopShots(unittest.TestCase):
         self.assertEqual(client.get('/shots/desk.js').status_code, 200)
         for invalid in ({'Origin':'http://localhost'}, {'X-JX':'0'}, {'X-Local-Edit':'0'}):
             self.assertEqual(client.post(route, headers=headers | invalid, json=query).status_code, 403)
+
+    @unittest.skipUnless(server.DB.is_file(), '本机集成 · P0 授权素材和只读镜头库副本')
+    def test_desktop_search(self):
+        client = TestClient(app.app, base_url=app.URL)
+        self.addCleanup(client.close)
+        headers = {'Origin': app.URL, 'X-Local-Edit': '1', 'X-JX': '1'}
+        route = '/shots/search'
+        query = dict(subject='玻璃碗', action='打入鸡蛋', low=2000, high=4000)
+        self.assertEqual(client.get('/shots/').status_code, 200)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'test.sqlite'
             with closing(sqlite3.connect(server.DB.as_uri()+'?mode=ro',uri=True)) as live, closing(sqlite3.connect(path)) as copy:

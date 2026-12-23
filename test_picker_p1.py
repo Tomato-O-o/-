@@ -114,6 +114,7 @@ class PickerRegression(unittest.TestCase):
             url = "/assist/proof/" + item
             with (
                 patch.object(local_proof, "HOME", home),
+                patch("related_preview.related",return_value=[]),
                 patch.object(local_proof, "live") as live,
             ):
                 live.return_value = ("v1", {}, "苹果干")

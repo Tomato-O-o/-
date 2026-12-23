@@ -8,6 +8,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 import app
+import fixture_media
 import autoindex
 import library
 from engine import ROOT, np
@@ -49,12 +50,15 @@ class WorkerShutdownTests(unittest.TestCase):
 class IntakeTests(unittest.TestCase):
     def setUp(self):
         self.root=Path(self.enterContext(tempfile.TemporaryDirectory(dir=ROOT)))
+        if not getattr(getattr(type(self),self._testMethodName),'requires_models',False):
+            self.enterContext(patch('clip_evidence.collect'))
+            self.enterContext(patch('shot_index.build'))
         self.base=self.root/'library'
         self.base.mkdir()
         self.enterContext(patch.object(library,'BASE',self.base))
         self.enterContext(patch.object(app,'OUT',self.root))
-        self.video=(ROOT/'demo'/'01-外观.mp4').read_bytes()
-        self.photo=(ROOT/'demo'/'03-杯身.jpg').read_bytes()
+        self.video=fixture_media.video()
+        self.photo=fixture_media.photo()
         self.headers={'X-Local-Edit':'1'}
 
     def test_import_authorization_is_scoped_to_active_videos_in_this_library(self):
@@ -110,12 +114,31 @@ class IntakeTests(unittest.TestCase):
             self.assertEqual(client.post('/library/'+'f'*64+'/retry',headers=self.headers).status_code,404)
 
     def test_retry_after_model_failure_without_upload_and_no_rights_inference(self):
+        def infer(terms, frames, *, features=False):
+            self.assertTrue(features)
+            return np.eye(len(terms),512,dtype=np.float32),None,None
+
+        with patch('matching.similarities',side_effect=infer):
+            self.retry_check(synthetic=True)
+
+    @unittest.skipUnless((ROOT/'demo'/'01-外观.mp4').is_file() and (ROOT/'models/model.onnx').is_file(),
+                         '本机集成 · 真实演示片与视觉模型')
+    def test_live_retry_and_recognition(self):
+        self.video=(ROOT/'demo'/'01-外观.mp4').read_bytes()
+        self.retry_check(synthetic=False)
+
+    test_live_retry_and_recognition.requires_models=True
+
+    def retry_check(self, synthetic):
         with patch('autoindex.analyze',side_effect=ValueError('private error')):
             with self.client() as client:
                 result=self.upload(client,('同款:abc 已授权.mp4',self.video))
                 key=result['added'][0]['id']
         self.assertEqual(library.entry(key)['indexState'],'failed')
         self.assertEqual(library.source(key).read_bytes(),self.video)
+        if synthetic:
+            meta=dict(category='杯具',visual='杯具',group='日用百货',seconds=3,times=[.3,1,1.9,2.6])
+            self.enterContext(patch('autoindex.analyze',return_value=(meta,np.eye(4,512,dtype=np.float32))))
         with self.client() as client:
             pass
         row=library.entry(key)
@@ -147,7 +170,7 @@ class IntakeTests(unittest.TestCase):
         def infer(folder,info):
             return dict(category='杯具',visual='杯具',group='日用百货'),np.eye(4,512,dtype=np.float32)
         with patch('autoindex.analyze',side_effect=infer),self.client() as client:
-            other=(ROOT/'demo'/'02-提手.mp4').read_bytes()
+            other=fixture_media.video(1)
             a,b=self.upload(client,('same.mp4',self.video),('same.mp4',other))['added']
         self.assertNotEqual(a['id'],b['id'])
         movie=self.root/('成片-20261217-120000-'+'1'*32+'.mp4')
@@ -170,6 +193,8 @@ class IntakeTests(unittest.TestCase):
 
 
     def test_video_only_and_historical_image(self):
+        meta=dict(category='杯具',visual='杯具',group='日用百货',seconds=3,times=[.3,1,1.9,2.6])
+        self.enterContext(patch('autoindex.analyze',return_value=(meta,np.eye(4,512,dtype=np.float32))))
         key='e'*64
         folder=self.base/key
         folder.mkdir()

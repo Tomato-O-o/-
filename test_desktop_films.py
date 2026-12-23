@@ -1,6 +1,8 @@
 """Mount and access policy for the integrated film library."""
 
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
@@ -11,6 +13,13 @@ from p1 import server
 
 class DesktopFilms(unittest.TestCase):
     def test_mount(self):
+        home = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(patch.multiple(server.b, HOME=home, DB=home/'films.sqlite'))
+        (home/'S0').mkdir()
+        server.b.save(home/'S0/对账.json', {'shop':'样例'})
+        with server.b.connect(server.b.DB, True):
+            pass
+        self.enterContext(patch.object(server.s, 'catalog', return_value={}))
         client = TestClient(app.app, base_url=app.URL)
         self.addCleanup(client.close)
         with self.subTest("mounted library"):

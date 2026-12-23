@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 import app
+import fixture_media
 import artwork
 import library
 import planner
@@ -148,10 +149,17 @@ class Studio(unittest.TestCase):
         self.enterContext(patch.object(artwork,'FOLDER',self.tmp))
         self.client = self.enterContext(TestClient(app.app,base_url=app.URL))
         self.headers = {'X-Local-Edit':'1'}
-        self.photo = (ROOT/'demo'/DEMO[3]).read_bytes()
+        self.photo = fixture_media.photo()
 
     def test_shelf(self):
-        video = (ROOT/'demo'/'01-外观.mp4').read_bytes()
+        video = fixture_media.video()
+        import numpy as np
+        self.enterContext(patch('clip_evidence.collect'))
+        self.enterContext(patch('shot_index.build'))
+        meta = dict(category='杯具',visual='杯具',group='日用百货',seconds=3,times=[.3,1,1.9,2.6])
+        self.enterContext(patch('autoindex.analyze',return_value=(meta,np.eye(4,512,dtype=np.float32))))
+        self.enterContext(patch('matching.similarities',side_effect=lambda terms, frames, **kw:
+                          (np.eye(len(terms),512),None,None) if kw.get('features') else np.ones((len(terms),len(frames)))))
         client = self.client
         media = [('media',('cups.mp4',video)),('media',('duplicate.mp4',video)),
                  ('media',('broken.mp4',b'bad'))]

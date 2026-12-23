@@ -1,4 +1,5 @@
 import json
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace as Obj
 import unittest
@@ -62,7 +63,9 @@ class Categories(unittest.TestCase):
         rows[4]['category']='黑豆'
         data=np.array([[[1.,0.]]*4]*6)
         data[5]=[0.,1.]
-        def info(k):
+        base=Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.enterContext(patch('library.BASE', base))
+        def info(k, archived=False):
             if k==0:
                 raise ValueError('已移出')
             return dict(id=k,tags={1:'同款:别的货号',2:'不补镜'}.get(k,''))

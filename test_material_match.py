@@ -8,6 +8,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 import app
+import fixture_media
 import autoindex
 import guanghe_review as review
 import guanghe_stage as stage
@@ -185,7 +186,9 @@ class MaterialTest(unittest.TestCase):
         self.assertEqual(self.queue()['state'], '暂缓')
 
     def test_extension_only_mp4(self):
-        movie = (app.ROOT/'demo'/'01-外观.mp4').read_bytes()
+        views = autoindex.np.eye(3,768,dtype=autoindex.np.float32)
+        self.enterContext(patch('sku_images.multiframe.encode',return_value=[views]))
+        movie = fixture_media.video()
         with patch.object(app, 'enqueue_media', return_value=True) as queued:
             response = self.client.post('/library', files=[
                 ('media', ('.mp4', movie, 'video/mp4')),
@@ -208,7 +211,9 @@ class MaterialTest(unittest.TestCase):
         self.assertEqual(src.read_bytes(), movie)
 
     def test_real_import_index_and_duplicate(self):
-        movie = (app.ROOT/'demo'/'01-外观.mp4').read_bytes()
+        views = autoindex.np.eye(3,768,dtype=autoindex.np.float32)
+        self.enterContext(patch('sku_images.multiframe.encode',return_value=[views]))
+        movie = fixture_media.video()
         # Isolate the classifier: the demo verifies file and worker plumbing only.
         meta = dict(category='核桃', categorySource='抽帧复核', visual='核桃', group='坚果')
         with patch.object(autoindex, 'analyze', return_value=(meta, autoindex.np.eye(4,512))), \

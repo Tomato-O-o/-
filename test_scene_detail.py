@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from engine import np
@@ -55,7 +56,14 @@ class SceneDetailTests(unittest.TestCase):
         index=list(scene_lexicon.PROBES).index('柠檬')
         def detect():
             features=np.zeros((1,512))
-            with patch('scene_lexicon.scores',return_value=(cn[None],en[None])):
+            n=len(multiframe.VOCAB)
+            calibration=(np.zeros((n,768)),np.zeros(n),np.ones(n))
+            with (
+                patch('scene_lexicon.scores',return_value=(cn[None],en[None])),
+                patch('multiframe.REFERENCE', new=Path(__file__)),
+                patch('multiframe.reference',return_value=calibration),
+                patch('scene_tags.scores',return_value={k:np.zeros(1) for k in scene_tags.GROUPS}),
+            ):
                 return multiframe.classify(features,np.zeros((1,3,768)),True)[0]
         en[0,index]=5
         self.assertNotIn('柠檬',detect()['objects'])

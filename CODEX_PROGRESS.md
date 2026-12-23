@@ -19,7 +19,7 @@
 
 ## 3. 本次计划/已修改的文件与模块，以及是否影响其他联动逻辑
 
-第四阶段改 test_categories、test_autoindex、test_desktop_films/shots、test_editor、test_studio、test_material_match、test_picker_p1、test_scene_detail/reuse 等受影响测试、通用夹具和本机集成标记，保留原断言。固定 requirements、pip 和 Electron 安装脚本与说明。干净目录安装、启动、无本机资产测试和本机全套对照。复核真实账号历史上传尝试、回读和同商品再次本机试剪，联查 desktop、web、API、C11 及锁池。报告第 11 节。
+第四阶段已改 test_categories、test_autoindex、test_desktop_films/shots、test_editor、test_studio、test_material_match、test_picker_p1、test_scene_detail/reuse 等受影响测试、通用夹具和本机集成标记，保留原断言。固定 requirements、pip 和 Electron 安装脚本与说明。干净目录安装、启动、无本机资产测试和本机全套对照。复核真实账号历史上传尝试、回读和同商品再次本机试剪，联查 desktop、web、API、C11 及锁池。报告第 11 节。
 
 ## 4. 明确没有修改或暂缓的部分（如有风险必须写出）
 
@@ -27,7 +27,7 @@
 
 ## 5. 自测结果（跑了什么命令、通过或报错了什么）
 
-git status、读取历史报告与测试、安装缓存和本机脱敏计数。第三阶段 e3f3952 已推送。已定位离线 wheels、Electron 压缩包及包内校验表。尚未进行本阶段验证。
+本机 unittest discover 410/410，Node 78/78。空 venv 53 包哈希校验及 pip check，首页 200、独立 Electron 创作台可见。首次缺 Playwright，修复后 407 通过、3 项明确本机集成跳过，本机均通过。6 条真实历史尝试无旧片复选，其中一笔实剪 96.906 s，预览 1、合格 0，无绑定与上传。C11 保留待核及品类漏召回。中间失败、警告及缺失回执见第 11 节。
 
 ## 6. 下一步计划
 

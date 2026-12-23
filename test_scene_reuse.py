@@ -65,7 +65,7 @@ class SceneReuse(unittest.TestCase):
         scores['花椒'][:] = 3
         scores['香料'][:] = 3
         scores['其他干货'][0] = 4
-        with patch('scene_tags.scores',return_value=scores):
+        with patch('scene_tags.scores',return_value=scores), patch('scene_tags.repeated_cake_views',return_value=[False]*3):
             rows = scene_tags.describe(np.zeros((3,512)))
         self.assertNotIn('切肉',rows[0][1])
         self.assertNotIn('切肉',rows[1][1])

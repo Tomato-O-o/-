@@ -370,3 +370,34 @@ C18–25 各验 20%、50%、80% 三个位置。对照原片等比例缩放后的
 
 - Python 第 7.4 节专项增加 test_studio。初次 test_stock.py 新增用例多一个续行符触发 SyntaxError，已修正，116/116，25.801 s。保持短路径常规表示后追加 `python -m unittest -v test_stock` 9/9，并再核对 C37。Node `node --test --test-reporter=tap desktop/assist-cut.test.cjs` 9/9，取消、跳过、待办均 0。
 - Starlette 弃用、模拟成片文字复核 ValueError、坏片 moov、Git 行尾警告仍在。Windows 路径通配检索错误改用目录检索。测试控制未覆盖不可中断的 OS 调用、极短暂停后立即恢复或电源故障。未重跑全量，分类 mock 仍待修复。
+
+## 11. 第四阶段 · 基线、干净启动、真实历史尝试对账与 C11
+
+登记 26bcc06。仅改测试、夹具、依赖和复现说明。详细命令见 TESTING_WINDOWS.md。分类替身接收索引第二参，普通用例用临时 FFmpeg 片段、临时库和可控模型输出，保留真实集成断言。未改业务判定。
+
+### 11.1 环境与测试
+
+- Windows x64、CPython 3.12.10 自带 pip 25.0.1、Click 8.2.1，单一 opencv-python 4.12.0.88。独立源码、空 venv、去除用户 site 与开发 PYTHONPATH，无生产库、演示片或模型。pip install --no-index --only-binary=:all: --require-hashes 使用已准备的 wheel，pip check 无冲突。全新 npm 缓存和副本执行 npm ci --ignore-scripts --no-audit --no-fund，12 s 装 13 包。用包内校验表核验本地官方 Electron 45.8.2 Windows x64 zip，assist-smoke 退出 0。独立用户目录的 Electron 访问新服务首页，无正式账号或旧数据。验证使用缓存过的二进制，未验证无缓存公网全自动下载或正式桌面升级。
+- 本机 python -B -X utf8 -m unittest discover -s . -p 'test_*.py' -v 全部 410/410，40.323 s，无跳过。node --test 对根目录和桌面 78/78，失败、跳过、取消、待办均 0。
+- 第二个全新 venv 验证 53 包，服务首页 200，截图 63445 字节，创作台可见。相同发现命令 410 项 21.940 s，407 通过，0 失败，跳过 test_live_retry_and_recognition、test_desktop_search、test_local_model_and_clip_boundaries 三项，均已在本机通过。
+- 中间失败也计入记录。初跑 70 项有 1 项合成索引缺 seconds/times 的 KeyError，伴随多帧回退，补字段后小组 10/10。无数据副本使用已有依赖 409 项 21.958 s，406 通过、3 跳过，旁路模型仍有 FileNotFoundError 警告，补隔离。拆出真实集成后首次本机 410 项 41.905 s 有 1 项 403，按真实顺序访问镜头页再发请求后重跑。首次空 venv 50 包启动成功，402 项 17.180 s，3 跳过、1 项 p1.test_pilot 导入缺 Playwright，补齐依赖后重新从零安装。
+- 首次 npm 驱动工作目录重复 desktop 退出 2，修正后成功。pip 单路下载过慢人工终止，改分段取包并核官方 PyPI 摘要。工具检查有 Windows 通配符误用，改用 -g，日志混合编码读取改为容错查看。其余告警含 npm 升级、Starlette TestClient 对 httpx 的弃用提示、行尾 CRLF，负例触发 Astra 408/配额与 TimeoutError、索引 ValueError 两次、ASR/成片 OCR ValueError、损坏片 moov atom not found。未压低断言或清除历史结果。
+
+### 11.2 真实账号历史尝试与同商品再次剪辑
+
+以真实上传尝试为起点，只读回放，逐笔对历史、成片摘要、商品、店铺回读、候选及本机资格。首次静态扫描用新增文件列表读取旧 HEAD 遇 missing，按版本分别枚举后重跑编译与扫描。最初核对脚本假设凭据有 fingerprint，KeyError 后按实际结构核摘要、成片、商品、时间与店铺关联。记录按本次枚举顺序匿名编号。平台栏仅指已存状态。
+
+|序号|原片对应成片摘要|就绪回读|平台栏|结果|
+|---|---|---|---|---|
+|1|一致|有|未送审|本机试剪入口|
+|2|一致|无|通过|另有 1 候选|
+|3|一致|有|未送审|本机试剪入口，继续实剪|
+|4|一致|有|未送审|本机试剪入口|
+|5|原文件缺失，未知|无|无|0 候选，无本机专用标志|
+|6|一致|有|通过|0 候选，无本机专用标志|
+
+6/6 旧尝试成片均未再次入选。第 3 笔从 /history、/guanghe/list 到桌面 matchMovies、selectionForProduct，经实用前端函数 trialSources、cut、follow 和本机 TestClient。C01–04 自动选 1 条，不绑定，/assist/jobs 发起一次 202，同任务读到 1 条本机预览，视频范围读取 0–15 字节返回 206。核对全程 96.906 s。前后尝试与回读摘要、审计及绑定数量不变。合格 0/1，单源 100%，第 6 镜 10.75 s 原片文字干扰，同款及授权未确认，初检不完整。没有对平台重传或新发，缺失文件和缺回读不能推断成功，不能据此证明在线重试、平台当前状态或整套安装版交互。
+
+### 11.3 C11
+
+18.70 s。复核四帧，可见压制褐色块、手掰、勺中深色糊状物与杯中加水冲调，叠字与语音支持品类，也有持续角标干扰。与 C10、C12 相比，缺少足以核实所选商品的独立包装、店铺或同款参考图证据。自动认定具体同款时维持待核合理，按品类找素材仍算漏召回。未为该片加例外，未将文字当成独立视觉佐证。

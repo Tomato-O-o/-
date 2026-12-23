@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from fastapi.testclient import TestClient
 
 import app
+import fixture_media
 from engine import DEMO, DEMO_PROMPT, ff, render, ROOT, inspect, select_start
 from planner import Edit, Request, Shot, parse, boundaries, align_voice, FPS, VOICE_MARGIN, MAX_TEMPO
 
@@ -171,6 +172,8 @@ class Checks(unittest.TestCase):
         self.assertFalse(any(s.query for s in normal['edit'].shots))
         self.assertEqual([s.source for s in normal['edit'].shots],list(range(5)))
 
+    @unittest.skipUnless((ROOT/'demo'/'随行杯样片.mp4').is_file() and (ROOT/'models/model.onnx').is_file(),
+                         '本机集成 · 真实模型与已标注的镜头时间点')
     def test_local_model_and_clip_boundaries(self):
         from matching import match_frames
         plan = parse(Request(prompt='9秒，静音，画面：三只不同颜色的水杯、杯盖上的提环特写、一只橙色水杯。',
@@ -205,7 +208,8 @@ class Checks(unittest.TestCase):
         self.assertEqual([s.source for s in brief(DEMO_PROMPT).shots],list(range(5)))
 
     def test_detect(self):
-        _,duration,scenes = inspect(ROOT/'demo'/'随行杯样片.mp4')
+        with TemporaryDirectory() as folder:
+            _,duration,scenes = inspect(fixture_media.scene_changes(Path(folder)/'cuts.mp4'))
         self.assertEqual([a for a,*_ in scenes],[0,3,6,9,12])
         starts = [select_start(duration,scenes,2,i) for i in range(5)]
         self.assertEqual(len(set(starts)),5)
@@ -238,7 +242,8 @@ class Checks(unittest.TestCase):
         with TemporaryDirectory(dir=ROOT) as work:
             tmp = Path(work)
             video = tmp/'short.mp4'
-            ff('-i',ROOT/'demo'/DEMO[0],'-t','0.5','-c:v','libx264',video)
+            (tmp/'sample.mp4').write_bytes(fixture_media.video())
+            ff('-i',tmp/'sample.mp4','-t','0.5','-c:v','libx264',video)
             out = tmp/'done.mp4'
             render(brief('剪5秒横屏，静音，裁切填充',['短片.mp4']),[video],
                    tmp,out,lambda *args: None)

@@ -19,6 +19,7 @@ class IndexTests(TestCase):
         self.pool.mkdir()
         self.enterContext(patch.object(library,'BASE',root/'catalog'))
         self.enterContext(patch.object(library,'POOL',self.pool))
+        self.enterContext(patch('categories.refine_products'))
         self.index=library.BASE/'index'
         self.index.mkdir(parents=True)
         self.video=self.pool/'fruit.mp4'
