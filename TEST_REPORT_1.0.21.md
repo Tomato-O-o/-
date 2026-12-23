@@ -579,3 +579,11 @@ SHA 列为文件摘要前八位。C30–32 属损坏负例，C36 与 C15、C37 �
 - 最初 unittest 专项 45 项已过，test_proof_is_read_only_and_versioned 触发旧测试环境的真实待索引队列，46.516 s 主动终止。按修改时间检查到正式库 3 个目录的 npz 缓存写入，未见原视频改写，未回滚缓存。诊断环境没有 psutil，改用系统进程与文件时间核对。隔离临时库后 test_editorial、test_scene_mix、test_stock、test_visual_proof、test_picker_p1 共 51/51。
 - 临时空库 unittest discover -s . -p 'test_*.py' 首轮 417/418，test_desktop_shots.DesktopShots.test_desktop_search 第 47 行 items[0] 报 IndexError，缺该本机集成用例所需的原授权清单。第二轮仅在临时目录还原本机既有授权清单，无新增授权。Node 首次日志名已存在，驱动 FileExistsError，改用新日志。辅助搜索误用不存在的 test_stock_plan.py，已核对 test_stock.py。
 - 最终 Python 418/418（37.323 s），node --test 全套 80/80（1.040 s），0 失败、0 跳过。含失败与中止，监测到最长单次 46.516 s，进程树 CPU 峰值 36.6%、RSS 1271.3 MiB、句柄 2666。保留 Starlette 弃用提示、模拟 Astra 408/限流/TimeoutError、后台 TimeoutExpired、索引 ValueError 两次、原声及成片 OCR ValueError、坏片 moov 五次、Git 行尾警告。未重跑 26 项、未送审。
+
+## 17. 1.0.23 本机主程序集成（登记 c6b63d5）
+
+- 源码提交 0db17a5、eec98a1、7cdd98a。升级前保留 1.0.22 的原程序压缩包、原安装包、更新清单，zipfile -t 校验通过。installer/build.py 1.0.23 构建 187116154 字节，SHA-256 `625011a630e9e1bacbfecc5563ac5629aeb834dd4eff74b5ab2c3934c0e2f378`。沿用旧公钥，两个版本更新清单签名及安装包哈希均验证通过。未推送二进制或私有记录。
+- installer/check.py --retry-test 在隔离端口验证主页面、镜头检索、成片库和检查更新。刻意模拟首次退出码 47，在第 2 次启动 2113 ms 就绪，无第 3 次启动，服务正常关闭。安装前单独验签命令末尾查不到旧剪序进程，PowerShell 退出 1，验签及 20 个源码文件核对均已输出成功，随后安装时再校验。没有结束用户进程。
+- 现有目录静默安装成功，未要求重启。快照 211 个文件比对，差异 0，额外 0，含 20 个修改的运行文件。installer/verify_runtime.py --modules-only 加载 85/85，模型文件校验正常。桌面原快捷方式启动，进程指向当前版本，/desktop-state 确认 1.0.23，选品、镜头检索、成片库及 5 个相关网页脚本请求均成功，脚本 SHA 一致。
+- 复查本批 73 个原片，合计约 508.94 MiB，大小及 SHA-256 与目录标识一致 73/73。首次诊断时 17 已识别，专项旧测试触发过缓存处理，安装后 20 就绪、53 待处理、0 个失败标识。正式运行观察 21.733 s 内队列由 53 降到 52，间隔约 3 s 后下一条开始。19 次状态查询最慢 67.425 ms，未见桌面无响应。最多 1 个识别子进程，16/16 次有进程的采样均低于正常优先级且不超 4 个逻辑处理器，主识别子进程 RSS 观测峰值 1098.27 MiB，不含其他进程。非整机压力极限。
+- 本阶段静态检查 182 个 Python 文件和 58 个 JS 文件。仅既有扫描命中及 Git 行尾警告。未观察至队列耗尽，未重造低磁盘卡死场景，未与真实账号走上传或发布，未重跑 26 项。真实换品、平台草稿保护、自动填入与吸引力仍需复核。
