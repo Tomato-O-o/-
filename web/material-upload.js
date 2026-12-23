@@ -2,6 +2,38 @@
 
 // A batch belongs to one window and one shop. Only unsent files can be resumed.
 const materialUpload = (() => {
+  function needsAttention(item) {
+    return item.state === '失败' || item.state === '待核对'
+      || item.indexState === 'failed' || !!item.unverified;
+  }
+
+  function progress({ items }) {
+    const counts = { 新增: 0, 已在库: 0, 正在导入: 0, 未发送: 0, 待核对: 0, 失败: 0 };
+    const total = items.length;
+    let current = '';
+    let issues = 0;
+    let indexing = 0;
+    for (const item of items) {
+      if (Object.hasOwn(counts, item.state)) {
+        counts[item.state] += 1;
+      }
+      if (item.state === '正在导入') {
+        current = item.file.name;
+      }
+      if (needsAttention(item)) {
+        issues += 1;
+      }
+      if (item.indexState === 'queued' || item.indexState === 'processing') {
+        indexing += 1;
+      }
+    }
+    // Only receipts count. Even the final file of a large batch must not round up to 100%.
+    const received = counts.新增 + counts.已在库;
+    const rounded = total ? Math.round((received / total) * 1000) / 10 : 0;
+    const percent = received === total ? rounded : Math.min(99.9, rounded);
+    return { counts, total, current, received, percent, issues, indexing };
+  }
+
   function select(files, shop, validate) {
     return {
       shop,
@@ -78,17 +110,20 @@ const materialUpload = (() => {
       }
       const row = byId.get(item.id);
       if (row && row.state !== '原件异常') {
+        item.unverified = false;
+        item.indexState = row.process?.indexState || item.indexState;
         if (item.state === '待核对') {
           item.state = '已在库';
         }
         item.detail = [row.category, row.state].filter(Boolean).join(' · ');
       } else if (item.id) {
+        item.unverified = true;
         item.detail = row ? '原件异常，请核对文件' : '本次列表未查到，请稍后核对，未重传';
       }
     }
   }
 
-  return { select, send, reconcile };
+  return { select, send, reconcile, progress, needsAttention };
 })();
 
 if (typeof module === 'object') {

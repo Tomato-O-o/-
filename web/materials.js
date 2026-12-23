@@ -58,6 +58,8 @@ export function mountReview(root) {
   let busy = false;
   let allowImport = false;
   let batch;
+  let batchPhase = '';
+  let filePage = 0;
   let refreshTimer;
   let queue = [];
   const drafts = new Map();
@@ -77,6 +79,8 @@ export function mountReview(root) {
       info.actions?.length && ('动作 · ' + info.actions.join('、'))].filter(Boolean);
     text('analysisDetail', details.join('　'));
     const pending = ['processing', 'queued'].includes(info.indexState);
+    text('inspectionState', invalid ? '原件异常' : phases[info.indexState] || '暂无识别记录');
+    el('inspectionState').classList.toggle('risk', invalid || info.indexState === 'failed');
     const stages = [
       ['原片入库', invalid ? '原件异常' : row.name, invalid ? 'warn' : 'ok'],
       ['画质抽查', quality ? '偏弱 ' + quality.soft + ' / ' + quality.count + ' 帧' : '暂无抽查记录',
@@ -128,9 +132,13 @@ export function mountReview(root) {
     el('shop').disabled = busy || !!unsent || !!uncertain;
     el('import').disabled = disabled || !allowImport || !!unsent || !!uncertain;
     el('import').hidden = !allowImport;
-    el('batchActions').hidden = !batch;
-    el('continueUpload').hidden = !unsent;
+    el('batchActions').hidden = !batch || busy;
+    if (busy || !batch) {
+      el('discardPrompt').hidden = true;
+    }
+    el('continueUpload').hidden = !unsent || !!uncertain;
     el('continueUpload').disabled = busy || !!uncertain;
+    el('checkUpload').classList.toggle('priority', !!uncertain);
     el('checkUpload').disabled = busy;
     el('dismissUpload').disabled = busy;
     el('filter').disabled = busy;
@@ -167,18 +175,132 @@ export function mountReview(root) {
     }
   }
 
+  const number = new Intl.NumberFormat('zh-CN');
+  const filePageSize = 20;
+  const counters = new Map();
+
+  function renderFiles() {
+    if (!batch || el('fileDetails').hidden) {
+      return;
+    }
+    const query = el('fileSearch').value.trim().toLowerCase();
+    const issuesOnly = el('onlyIssues').checked;
+    const matches = batch.items.filter(item => (!issuesOnly || materialUpload.needsAttention(item))
+      && (!query || item.file.name.toLowerCase().includes(query)));
+    const pages = Math.max(1, Math.ceil(matches.length / filePageSize));
+    filePage = Math.min(filePage, pages - 1);
+    const start = filePage * filePageSize;
+    const visible = matches.slice(start, start + filePageSize);
+    text('filePage', `共 ${number.format(matches.length)} 份　${filePage + 1} / ${pages}`);
+    el('prevFiles').disabled = !filePage;
+    el('nextFiles').disabled = filePage + 1 >= pages;
+    const rows = el('fileRows');
+    rows.replaceChildren(...visible.map(item => {
+      const line = create('div', materialUpload.needsAttention(item) ? 'risk' : '', '');
+      const detail = [phases[item.indexState], item.detail].filter(Boolean).join(' · ');
+      line.append(create('span', '', item.file.name), create('b', '', item.state),
+        create('span', '', detail));
+      return line;
+    }));
+    if (!visible.length) {
+      rows.textContent = '没有符合条件的文件';
+    }
+  }
+
+  function changeFilePage(next) {
+    filePage = next;
+    el('fileRows').scrollTop = 0;
+    renderFiles();
+  }
+
+  function showFiles(open, issuesOnly = false) {
+    el('fileDetails').hidden = !open;
+    el('showFiles').setAttribute('aria-expanded', String(open));
+    text('showFiles', open ? '收起明细' : '文件明细');
+    el('fileSearch').value = '';
+    el('onlyIssues').checked = issuesOnly;
+    el('fileRows').replaceChildren();
+    changeFilePage(0);
+  }
+
+  el('showFiles').onclick = () => showFiles(el('fileDetails').hidden);
+  el('showIssues').onclick = () => showFiles(true, true);
+  el('fileSearch').oninput = () => changeFilePage(0);
+  el('onlyIssues').onchange = () => changeFilePage(0);
+  el('prevFiles').onclick = () => changeFilePage(filePage - 1);
+  el('nextFiles').onclick = () => changeFilePage(filePage + 1);
+
+  function resetReport() {
+    clearTimeout(refreshTimer);
+    batch = null;
+    batchPhase = '';
+    el('report').hidden = true;
+    el('discardPrompt').hidden = true;
+    text('currentFile', '');
+    el('currentFile').title = '';
+    showFiles(false);
+  }
+
+  function batchLabel({ counts, received, total, issues }) {
+    if (batchPhase === 'checking') {
+      return '正在检查导入服务';
+    }
+    if (batchPhase === 'reconciling') {
+      return '正在核对本批';
+    }
+    if (counts.待核对) {
+      return '入库回执待核对';
+    }
+    if (counts.正在导入 || (batchPhase === 'sending' && counts.未发送)) {
+      return '正在导入原片';
+    }
+    if (counts.未发送) {
+      return '导入已暂停';
+    }
+    if (counts.失败) {
+      return received ? '部分文件导入失败' : '导入失败';
+    }
+    if (issues) {
+      return '已收到回执，请查看异常';
+    }
+    return received === total ? '本批已入库' : '等待入库';
+  }
+
   function renderBatch(current) {
-    const report = el('report');
-    const counts = new Map();
-    const items = current.items.map(item => {
-      counts.set(item.state, (counts.get(item.state) || 0) + 1);
-      const index = { queued: '排队识别', processing: '识别中', failed: '识别失败', ready: '已建索引' };
-      const label = [item.file.name, item.state, index[item.indexState], item.detail];
-      const warn = ['失败', '待核对'].includes(item.state) || item.indexState === 'failed';
-      return create('div', warn ? 'risk' : '', label.filter(Boolean).join(' · '));
-    });
-    const summary = [...counts].map(([key, value]) => key + ' ' + value + ' 份').join('　');
-    report.replaceChildren(create('strong', '', summary), ...items);
+    const summary = materialUpload.progress(current);
+    const { counts, received, total, percent, issues, indexing } = summary;
+    const status = batchLabel(summary);
+    const progress = el('batchProgress');
+    el('report').hidden = !total;
+    el('batchHint').hidden = batchPhase !== 'sending';
+    el('report').classList.toggle('attention', issues > 0);
+    if (el('batchStatus').textContent !== status) {
+      text('batchStatus', status);
+    }
+    const pending = indexing ? `${number.format(indexing)} 份待识别或识别中` : '';
+    const detail = summary.current || (batchPhase ? '' : pending);
+    text('currentFile', detail);
+    el('currentFile').title = detail;
+    text('batchTotal', number.format(total));
+    text('received', number.format(received));
+    text('batchPercent', `${percent}%`);
+    progress.max = total || 1;
+    progress.value = received;
+    progress.setAttribute('aria-valuetext', `共 ${total} 份，已入库 ${received} 份，${percent}%`);
+    for (const [name, value] of Object.entries(counts)) {
+      if (!counters.has(name)) {
+        const counter = create('span', '', name);
+        counter.append(create('b', '', ''));
+        el('batchCounts').append(counter);
+        counters.set(name, counter);
+      }
+      const counter = counters.get(name);
+      counter.hidden = !value && name !== '新增' && name !== '已在库';
+      counter.lastChild.textContent = number.format(value);
+    }
+    el('showIssues').hidden = !issues;
+    text('showIssues', `查看异常 ${number.format(issues)}`);
+    renderFiles();
   }
 
   function watchBatch(current) {
@@ -231,11 +353,12 @@ export function mountReview(root) {
     if (!current || current.shop !== el('shop').value) {
       return;
     }
+    batchPhase = 'reconciling';
+    renderBatch(current);
     try {
       const ids = new Set(current.items.map(item => item.id).filter(Boolean));
       await sync(ids);
       await materialUpload.reconcile(current, data.rows);
-      renderBatch(current);
       watchBatch(current);
       if (current.items.some(item => item.state === '待核对')) {
         notify('仍有文件没有入库回执，请先核对，未重传。', true);
@@ -243,14 +366,24 @@ export function mountReview(root) {
     } catch (error) {
       const reason = error.status || error.offline ? error.message : '列表刷新失败';
       notify(reason + '。已保留每个文件的结果，请点「仅核对本批」。', true);
+    } finally {
+      batchPhase = '';
+      renderBatch(current);
     }
   }
 
   async function sendPending() {
-    notify('正在检查本机导入服务…');
+    notify('');
+    batchPhase = 'checking';
+    renderBatch(batch);
     try {
-      await materialUpload.send(batch, request, renderBatch);
+      await materialUpload.send(batch, request, current => {
+        batchPhase = 'sending';
+        renderBatch(current);
+      });
     } catch (error) {
+      batchPhase = '';
+      renderBatch(batch);
       notify(error.message + '。未发送的文件已保留，恢复后可继续导入。', true);
       return;
     }
@@ -343,6 +476,48 @@ export function mountReview(root) {
     controls();
   }
 
+  const covers = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.isIntersecting) {
+        const image = entry.target;
+        covers.unobserve(image);
+        if (image.isConnected) {
+          image.src = image.dataset.cover;
+        }
+      }
+    }
+  }, { root: el('rows') });
+
+  function queueButton(item) {
+    const button = create('button', item === row ? 'selected' : '', '');
+    const cover = create('span', 'cover', '');
+    if (item.video && item.state !== '原件异常') {
+      const image = document.createElement('img');
+      image.alt = '';
+      image.decoding = 'async';
+      image.dataset.cover = `/library/${encodeURIComponent(item.id)}/thumb`;
+      image.onerror = () => image.remove();
+      cover.append(image);
+      covers.observe(image);
+    }
+    const info = create('span', 'clipInfo', '');
+    const title = create('span', '', item.name);
+    title.title = item.name;
+    const choice = item.bound || `${item.choices.length} 个候选`;
+    const detail = `${displayState(item)} · ${choice}`;
+    info.append(title, create('small', '', detail));
+    button.title = `${item.category} · ${item.name} · ${detail}`;
+    button.append(cover, info);
+    button.onclick = () => {
+      if (row !== item) {
+        show(item);
+        el('rows').querySelector('.selected')?.classList.remove('selected');
+        button.classList.add('selected');
+      }
+    };
+    return button;
+  }
+
   function draw(prefer) {
     const q = el('filter').value.trim().toLowerCase();
     const source = recent ? data.rows.filter(item => item.video && item.process?.uploaded)
@@ -358,7 +533,10 @@ export function mountReview(root) {
       state = '全部';
     }
     el('stats').replaceChildren(...['全部', ...order].filter(key => counts.has(key)).map(key => {
-      const button = create('button', key === state ? 'selected' : '', key + ' ' + counts.get(key));
+      const active = key === state && !el('single').checked;
+      const button = create('button', active ? 'selected' : '', key);
+      button.append(create('span', '', number.format(counts.get(key))));
+      button.setAttribute('aria-pressed', String(active));
       button.onclick = () => {
         page = 0;
         el('single').checked = false;
@@ -386,18 +564,8 @@ export function mountReview(root) {
     } else {
       controls();
     }
-    el('rows').replaceChildren(...visible.map(item => {
-      const button = create('button', item === row ? 'selected' : '', item.category + '　' + item.name);
-      button.append(create('small', '', displayState(item) + ' · ' + (item.bound || item.choices.length + ' 个候选')));
-      button.onclick = () => {
-        if (row !== item) {
-          show(item);
-          el('rows').querySelector('.selected')?.classList.remove('selected');
-          button.classList.add('selected');
-        }
-      };
-      return button;
-    }));
+    covers.disconnect();
+    el('rows').replaceChildren(...visible.map(queueButton));
     if (!visible.length) {
       text('rows', '没有符合条件的素材');
     }
@@ -409,6 +577,7 @@ export function mountReview(root) {
     const previous = data?.shop === shop ? row?.id : null;
     if (!shop || data?.shop !== shop) {
       show(null);
+      covers.disconnect();
       drafts.clear();
       queue = [];
       el('rows').replaceChildren();
@@ -454,9 +623,16 @@ export function mountReview(root) {
 
   function step(delta) {
     const index = queue.indexOf(row);
-    const next = queue[index + delta];
+    const nextIndex = index + delta;
+    const next = queue[nextIndex];
     if (!busy && index >= 0 && next) {
-      draw(next.id);
+      if (Math.floor(nextIndex / size) !== page) {
+        draw(next.id);
+        return;
+      }
+      const button = el('rows').children[nextIndex % size];
+      button.click();
+      button.scrollIntoView({ block: 'nearest' });
     }
   }
   el('previousClip').onclick = () => step(-1);
@@ -466,7 +642,8 @@ export function mountReview(root) {
         event.ctrlKey || event.shiftKey || event.isComposing || el('preview').getClientRects().length === 0) {
       return;
     }
-    if (event.composedPath().some(node => node.matches?.('input,textarea,select,video,[contenteditable]'))) {
+    if (event.composedPath().some(node => node instanceof Element
+        && node.matches('input,textarea,select,video,[contenteditable],#report'))) {
       return;
     }
     if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
@@ -477,9 +654,7 @@ export function mountReview(root) {
   el('prev').onclick = () => { if (!busy && data) { page -= 1; draw(); } };
   el('next').onclick = () => { if (!busy && data) { page += 1; draw(); } };
   el('shop').onchange = () => run(() => {
-    clearTimeout(refreshTimer);
-    batch = null;
-    el('report').replaceChildren();
+    resetReport();
     toggleRecent(false);
     el('filter').value = '';
     el('single').checked = false;
@@ -513,21 +688,34 @@ export function mountReview(root) {
   el('bind').onclick = () => decide('人工绑定');
   el('clear').onclick = () => decide('解除');
   el('import').onclick = () => el('files').click();
-  libraryIntake.indexControl(el('import').parentElement);
+  libraryIntake.indexControl(el('indexTools'));
   el('continueUpload').onclick = () => run(sendPending);
   el('checkUpload').onclick = () => run(checkBatch);
-  el('dismissUpload').onclick = () => {
-    clearTimeout(refreshTimer);
-    batch = null;
-    el('report').replaceChildren();
+  function dismissBatch() {
+    resetReport();
+    notify('已清除本批显示，已入库的原片保留在素材库中。');
     controls();
+    el('import').focus();
+  }
+  el('dismissUpload').onclick = () => {
+    if (batch?.items.some(item => ['未发送', '待核对'].includes(item.state))) {
+      el('discardPrompt').hidden = false;
+      el('keepBatch').focus();
+      return;
+    }
+    dismissBatch();
   };
+  el('keepBatch').onclick = () => {
+    el('discardPrompt').hidden = true;
+    el('dismissUpload').focus();
+  };
+  el('discardBatch').onclick = dismissBatch;
   el('files').onchange = () => run(async () => {
     const files = Array.from(el('files').files);
     el('files').value = '';
     if (files.length) {
+      resetReport();
       batch = materialUpload.select(files, el('shop').value, libraryIntake.batches);
-      renderBatch(batch);
       controls();
       await sendPending();
     }

@@ -13,6 +13,58 @@ const create = () => upload.select(files, '甲', intake.batches);
 const render = () => {};
 const ok = id => ({ added: [{ id, indexState: 'queued' }], errors: [], duplicates: [] });
 
+test('整批进度只用新增与已在库的回执，和当前文件、未发送、识别状态分开', () => {
+  const make = (count, state) => Array.from({ length: count }, () => ({ state }));
+  const items = [
+    ...make(80, '已在库'),
+    ...make(125, '新增'),
+    { state: '正在导入', file: { name: '当前.mp4' } },
+    ...make(1809, '未发送'),
+  ];
+  items[0].indexState = 'queued';
+  items[1].indexState = 'processing';
+  assert.deepEqual(upload.progress({ items }), {
+    counts: { 新增: 125, 已在库: 80, 正在导入: 1, 未发送: 1809, 待核对: 0, 失败: 0 },
+    total: 2015,
+    current: '当前.mp4',
+    received: 205,
+    percent: 10.2,
+    issues: 0,
+    indexing: 2,
+  });
+});
+
+test('空批次和全部失败为零，最后一份未核对时即使四舍五入也不能显示 100%', () => {
+  assert.equal(upload.progress({ items: [] }).percent, 0);
+  const invalid = upload.select([new File([], '空文件.mp4')], '甲', intake.batches);
+  assert.equal(upload.progress(invalid).percent, 0);
+  assert.equal(upload.progress(invalid).issues, 1);
+  const items = Array.from({ length: 2014 }, () => ({ state: '新增' }));
+  items.push({ state: '待核对' });
+  assert.equal(upload.progress({ items }).percent, 99.9);
+  assert.equal(upload.progress({ items }).issues, 1);
+  items.at(-1).state = '已在库';
+  assert.equal(upload.progress({ items }).percent, 100);
+});
+
+test('核对时识别失败或原件异常单列，修复后更新明细，保留原始回执', async () => {
+  const batch = create();
+  await upload.send(batch, async (path, form) => form ? ok(form.get('media').name) : status, render);
+  assert.equal(upload.progress(batch).indexing, 3);
+  const rows = files.map(file => ({ id: file.name, process: { indexState: 'ready' } }));
+  await upload.reconcile(batch, [
+    { ...rows[0], process: { indexState: 'failed' } },
+    { ...rows[1], state: '原件异常' },
+  ]);
+  assert.equal(upload.progress(batch).received, 3);
+  assert.equal(upload.progress(batch).issues, 3);
+  assert.equal(batch.items.filter(upload.needsAttention).length, 3);
+  await upload.reconcile(batch, rows);
+  assert.equal(upload.progress(batch).issues, 0);
+  assert.equal(upload.progress(batch).indexing, 0);
+  assert.equal(upload.progress(batch).percent, 100);
+});
+
 test('导入前断线时三份未发送，恢复后逐份收到回执', async () => {
   const batch = create();
   await assert.rejects(upload.send(batch, async () => { throw new Error('断开'); }, render));
@@ -38,14 +90,17 @@ test('中途断线不会重传，核对内容而非文件名，只续传未发�
   };
   await upload.send(batch, request, render);
   assert.deepEqual(batch.items.map(x => x.state), ['新增', '待核对', '未发送']);
+  assert.equal(upload.progress(batch).percent, 33.3);
   await upload.reconcile(batch, [{ name: files[1].name, id: 'other' }]);
   assert.equal(batch.items[1].state, '待核对');
   await upload.send(batch, assert.fail, render);
   const id = createHash('sha256').update(files[1].name).digest('hex');
   await upload.reconcile(batch, [{ id, name: '另一个文件名.mp4' }]);
   assert.equal(batch.items[1].state, '已在库');
+  assert.equal(upload.progress(batch).percent, 66.7);
   await upload.send(batch, request, render);
   assert.deepEqual(sent, files.map(x => x.name));
+  assert.equal(upload.progress(batch).percent, 100);
 });
 
 test('明确失败、重复、成功各自保留，跨店不发送', async () => {
@@ -55,6 +110,8 @@ test('明确失败、重复、成功各自保留，跨店不发送', async () =>
     { added: [], errors: ['坏文件'] }, ok('c')];
   await upload.send(batch, async () => results.shift(), render);
   assert.deepEqual(batch.items.map(x => x.state), ['已在库', '失败', '新增']);
+  assert.equal(upload.progress(batch).percent, 66.7);
+  assert.equal(upload.progress(batch).issues, 1);
 });
 
 test('仅拒绝连接时重启，慢请求和并发检查不重复拉起', async () => {

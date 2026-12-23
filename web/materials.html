@@ -15,26 +15,57 @@
   <select aria-label="本店" id="shop"></select>
   <span id="inventory"></span>
   <span class="lock">仅本机 · 发布已关闭</span>
-  <input id="files" hidden multiple type="file" accept=".mp4,.m4v,.webm,.mov">
-  <button id="import">导入素材</button>
-  <button id="sync">重新匹配</button>
-  <a id="editor" target="_blank" rel="noopener" href="/" hidden>进入自动剪辑 ↗</a>
+  <div class="tools">
+    <a id="editor" target="_blank" rel="noopener" href="/" hidden>进入自动剪辑 ↗</a>
+    <div id="indexTools"></div>
+    <input id="files" hidden multiple type="file" accept=".mp4,.m4v,.webm,.mov">
+    <button id="sync">重新匹配</button>
+    <button id="import" hidden>导入素材</button>
+  </div>
 </header>
-<div id="cleanSteps" aria-label="选中素材的清洗过程" hidden></div>
-<div id="notice" role="status">正在读取本店商品…</div>
-<div id="report" aria-live="polite"></div>
-<div id="batchActions" hidden>
-  <button id="continueUpload">继续导入未发送的文件</button>
-  <button id="checkUpload">仅核对本批，不重传</button>
-  <button id="dismissUpload">清除本批显示</button>
+<div id="report" role="region" aria-label="本批原片入库" hidden>
+  <div class="batchHead">
+    <h2 id="batchStatus" role="status"></h2>
+    <span id="currentFile"></span>
+    <span class="batchCount">已入库 <b id="received"></b> / <span id="batchTotal"></span> 份</span>
+    <strong id="batchPercent"></strong>
+  </div>
+  <progress id="batchProgress" value="0" max="1" aria-label="本批已入库文件"></progress>
+  <div class="batchFoot">
+    <div id="batchCounts"></div>
+    <span id="batchHint" hidden>请保持窗口打开，导入结束后更新下方队列</span>
+    <button id="showIssues" aria-controls="fileDetails" hidden></button>
+    <div id="batchActions" hidden>
+      <button id="continueUpload">继续导入未发送文件</button>
+      <button id="checkUpload" title="只核对入库结果，不重传文件">仅核对本批，不重传</button>
+      <button id="dismissUpload" title="清除本批显示，不删除已入库的原片">清除本批显示</button>
+    </div>
+    <button id="showFiles" aria-expanded="false" aria-controls="fileDetails">文件明细</button>
+  </div>
+  <div id="discardPrompt" hidden>
+    <span role="alert">还有未发送或待核对的文件。清除后无法继续本批，已入库的原片会保留。</span>
+    <button id="keepBatch">保留本批</button>
+    <button id="discardBatch">确认清除显示</button>
+  </div>
+  <div id="fileDetails" hidden>
+    <div class="fileTools">
+      <input type="search" id="fileSearch" placeholder="搜索本批文件名" aria-label="搜索本批文件名">
+      <label><input type="checkbox" id="onlyIssues">只看异常</label>
+      <small id="filePage"></small>
+      <button id="prevFiles" aria-label="文件明细上一页">上一页</button>
+      <button id="nextFiles" aria-label="文件明细下一页">下一页</button>
+    </div>
+    <div id="fileRows" tabindex="0" aria-label="本批文件明细" role="region"></div>
+  </div>
 </div>
+<div id="notice" role="status">正在读取本店商品…</div>
 <nav id="stats" aria-label="复核状态"></nav>
 <main>
   <section id="queue">
     <div class="queueHead"><h2><span id="queueLabel">素材队列</span> <small id="count"></small></h2>
     <button id="recent" aria-pressed="false">手动导入</button></div>
     <input type="search" id="filter" aria-label="筛选素材" placeholder="搜文件名、品名、商品 ID">
-    <label class="quick"><input type="checkbox" id="single">只看有 1 个优先候选的待复核素材 <small id="singleCount"></small></label>
+    <label class="quick"><input type="checkbox" id="single">待复核且仅 1 个优先候选 <small id="singleCount"></small></label>
     <div id="rows"></div>
     <footer><button id="prev">上一页</button><small id="page"></small><button id="next">下一页</button></footer>
   </section>
@@ -51,6 +82,9 @@
     <strong id="why"></strong>
     <p id="clues"></p>
     <p id="last"></p>
+    <details id="inspection"><summary>清洗详情 <span id="inspectionState"></span></summary>
+      <div id="cleanSteps" aria-label="选中素材的清洗过程" hidden></div>
+    </details>
     <details><summary>哪些素材能自动绑定？</summary>
     <p>只有一个店铺时，完成索引后核对明确登记的商品 ID、本店当天结果和品名。新文件可命名为「品名_商品ID-真实编号.mp4」。品名或普通数字只作线索。绑定不会更改同款组、授权或成片审核结果。</p></details>
   </section>
