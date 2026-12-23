@@ -1,6 +1,9 @@
 'use strict';
 
-const get = id => document.getElementById(id);
+const host = document.getElementById('shotsPage');
+const root = host?.shadowRoot || document;
+const base = host ? host.dataset.base.slice(0, -1) : '.';
+const get = id => root.getElementById(id);
 const form = get('filters');
 const editor = get('edit');
 const movie = get('movie');
@@ -21,7 +24,7 @@ async function api(path, body) {
     headers: { 'Content-Type': 'application/json', 'X-JX': '1', 'X-Local-Edit': '1' },
     body: JSON.stringify(body),
   } : {};
-  const response = await fetch('.' + path, options);
+  const response = await fetch(base + path, options);
   if (!response.ok) {
     const error = await response.json().catch(() => ({}));
     throw new Error(typeof error.detail === 'string' ? error.detail : '请求失败，请检查筛选条件和服务状态');
@@ -54,12 +57,12 @@ function preview(item, row) {
   if (saving) return;
   selected = item;
   get('msg').textContent = '';
-  document.querySelectorAll('.active').forEach(el => el.classList.remove('active'));
+  root.querySelectorAll('.active').forEach(el => el.classList.remove('active'));
   row.classList.add('active');
   get('detail').hidden = false;
   get('empty').hidden = true;
   movie.pause();
-  movie.src = './play/' + item.k + '#t=' + item.play.map(seconds).join(',');
+  movie.src = base + '/play/' + item.k + '#t=' + item.play.map(seconds).join(',');
   get('filename').textContent = item.name;
   get('span').textContent = span(item.play);
   const facts = [
@@ -181,9 +184,36 @@ get('back').addEventListener('click', () => find(Math.max(0, offset - 24)));
 get('next').addEventListener('click', () => find(offset + 24));
 form.addEventListener('submit', event => { event.preventDefault(); find(); });
 form.addEventListener('reset', () => setTimeout(() => find(), 0));
+let timer;
+let polling = false;
 async function poll() {
+  clearTimeout(timer);
+  if (polling || host?.hidden) {
+    return;
+  }
+  polling = true;
   await status();
-  setTimeout(poll, 10000);
+  polling = false;
+  if (!host?.hidden) {
+    timer = setTimeout(poll, 10000);
+  }
+}
+if (host) {
+  root.querySelector('header span').textContent = '镜头检索';
+  host.addEventListener('panelshow', poll);
+  host.addEventListener('panelhide', () => clearTimeout(timer));
+  const more = node('details', '');
+  const label = node('summary', '更多筛选');
+  const fields = root.querySelector('.fields');
+  fields.before(more);
+  more.append(label, fields);
+  const countFilters = () => {
+    const count = [...fields.querySelectorAll('input, select')].filter(input => input.value).length;
+    label.textContent = count ? '更多筛选（已设 ' + count + ' 项）' : '更多筛选';
+  };
+  more.addEventListener('input', countFilters);
+  form.addEventListener('reset', () => setTimeout(countFilters, 0));
+  form.addEventListener('invalid', () => { more.open = true; }, true);
 }
 poll();
 find();

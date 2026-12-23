@@ -11,7 +11,7 @@
 <header><div><b><i>◩</i> 剪序</b><span>成片检索</span></div><small id="shop">本机试点</small></header>
 <main>
 <div class="head"><h1>成片库</h1><span id="stamp"></span></div>
-<nav aria-label="工作区"><button data-view="pick">选品取片</button><button data-view="production" id="stockTab" hidden>后台预生产</button><button data-view="history">历史盘点</button><button data-view="topics">主题与缺口</button></nav>
+<nav aria-label="成片管理"><button data-view="pick">选品取片</button><slot name="records"></slot><button data-view="production" id="stockTab" hidden>后台预生产</button><button data-view="history">历史盘点</button><button data-view="topics">主题与缺口</button></nav>
 <div id="error" role="alert" hidden><span></span> <button id="retry">重试</button></div>
 <section id="pick">
 <div class="filters">

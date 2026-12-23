@@ -11,12 +11,12 @@
 </head>
 <body>
 <header>
-  <strong>剪序</strong><h1>素材清洗与商品复核</h1>
+  <strong>剪序</strong><h1>素材复核</h1>
   <select aria-label="本店" id="shop"></select>
   <span id="inventory"></span>
   <span class="lock">仅本机 · 发布已关闭</span>
   <div class="tools">
-    <a id="editor" target="_blank" rel="noopener" href="/" hidden>进入自动剪辑 ↗</a>
+    <a id="editor" href="/" hidden>进入自动剪辑</a>
     <div id="indexTools"></div>
     <input id="files" hidden multiple type="file" accept=".mp4,.m4v,.webm,.mov">
     <button id="sync">重新匹配</button>
@@ -67,7 +67,7 @@
 <main>
   <section id="queue">
     <div class="queueHead"><h2><span id="queueLabel">素材队列</span> <small id="count"></small></h2>
-    <button id="recent" aria-pressed="false">手动导入</button></div>
+    <button id="recent" aria-pressed="false" title="只看手动导入的素材">仅看导入</button></div>
     <input type="search" id="filter" aria-label="筛选素材" placeholder="搜文件名、品名、商品 ID">
     <label class="quick"><input type="checkbox" id="single">待复核且仅 1 个优先候选 <small id="singleCount"></small></label>
     <div id="rows"></div>

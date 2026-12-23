@@ -8,7 +8,11 @@ const workspace = (() => {
   let current = null;
   let revision = 0;
   let libraryView;
-  let reviewLoading;
+  const panels = new WeakSet();
+  const searches = {
+    films: { title: '成片库', script: 'app.js', style: 'app.css' },
+    shots: { title: '镜头检索', script: 'desk.js', style: 'style.css' },
+  };
   const stamp = item => item.file.replace(/^成片-(\d{4})(\d{2})(\d{2})-(\d{2})(\d{2})(\d{2}).*$/, '$2/$3 $4:$5:$6');
   const status = item => item.quality?.status || '待复核';
   const title = item => item.title || item.sources?.[0]?.name || '未命名成片';
@@ -27,7 +31,6 @@ const workspace = (() => {
       select.title = current ? title(current) : '';
       select.hidden = !current;
     }
-    $('inspectClip').hidden = !current;
     sourceCompare.summary($('usage'), current, $('player'));
   }
   function previewChanged(src) {
@@ -39,7 +42,7 @@ const workspace = (() => {
       return;
     }
     const showFlow = mode === 'flow' || mode === 'switch';
-    if (!showFlow && mode !== 'record') {
+    if (mode === 'preview') {
       workflowPanel.close();
     }
     preview('/output/' + item.file, status(item));
@@ -93,7 +96,22 @@ const workspace = (() => {
     samples = examples;
     return true;
   }
+  function navigation(hash) {
+    const materials = ['#review', '#library', '#shots'].includes(hash);
+    const films = hash === '#records' || hash === '#films';
+    $('materialNav').hidden = !materials;
+    $('flowOpen').hidden = materials || films || hash === '#ledger';
+    $('backToFilms').hidden = hash !== '#records';
+    for (const [id, active] of [['materialHub', materials], ['filmShelf', films], ['shotShelf', hash === '#shots']]) {
+      if (active) {
+        $(id).setAttribute('aria-current', 'page');
+      } else {
+        $(id).removeAttribute('aria-current');
+      }
+    }
+  }
   function address(hash) {
+    navigation(hash);
     if (location.hash !== hash) {
       window.history.pushState(null, '', location.pathname + location.search + hash);
     }
@@ -104,7 +122,7 @@ const workspace = (() => {
     $('ledgerTab').removeAttribute('aria-current');
   }
   function ledger() {
-    hideReview();
+    leavePanels();
     $('player').pause();
     libraryView?.hide();
     recordPage.hide();
@@ -125,8 +143,17 @@ const workspace = (() => {
     recordPage.focusRecord();
     return history(undefined, true, file);
   }
-  function hideReview() {
+  function leavePanels() {
     leaveLedger();
+    for (const key of Object.keys(searches)) {
+      const host = $(key + 'Page');
+      if (!host.hidden) {
+        host.hidden = true;
+        host.shadowRoot?.querySelectorAll('video').forEach(video => video.pause());
+        host.dispatchEvent(new Event('panelhide'));
+      }
+    }
+    document.body.classList.remove('inSearch');
     const page = $('reviewPage');
     if (!page.hidden) {
       page.shadowRoot?.getElementById('player')?.pause();
@@ -136,46 +163,98 @@ const workspace = (() => {
     }
   }
 
-  async function loadReview(page) {
-    // Reuse the standalone form without sharing IDs, CSS, or the editor's upload queue.
-    const root = page.shadowRoot || page.attachShadow({ mode: 'open' });
-    root.replaceChildren(create('p', 'reviewLoading', '正在加载商品复核…'));
+  function styleSheet(root, href) {
+    return new Promise((resolve, reject) => {
+      const link = document.createElement('link');
+      link.rel = 'stylesheet';
+      link.href = href;
+      link.onload = resolve;
+      link.onerror = reject;
+      root.append(link);
+    });
+  }
+
+  // Mount each local tool once. Never navigate away from an active upload or share form IDs.
+  async function loadPanel(page, tool, retry = false) {
+    const root = page.shadowRoot;
+    const waiting = create('p', '', '正在加载' + tool.title + '…');
+    waiting.setAttribute('role', 'status');
+    root.replaceChildren(waiting);
+    const base = page.dataset.base;
     try {
-      const [response, client] = await Promise.all([
-        fetch('/web/materials.html', { cache: 'no-store', redirect: 'error' }),
-        import('/web/materials.js'),
-      ]);
+      // The entry page establishes a path-scoped, HTTP-only session before API access.
+      const response = await fetch(base + (tool.html || ''), { cache: 'no-store', redirect: 'error' });
       if (!response.ok) {
-        throw new Error('无法读取复核页面');
+        throw new Error('无法读取' + tool.title);
       }
-      const template = new DOMParser().parseFromString(await response.text(), 'text/html');
-      const style = document.createElement('link');
-      style.rel = 'stylesheet';
-      style.href = '/web/materials.css';
-      const styled = new Promise((resolve, reject) => {
-        style.onload = resolve;
-        style.onerror = reject;
-      });
-      root.append(style);
-      await styled;
-      const shell = create('div', 'reviewShell');
+      const [html] = await Promise.all([
+        response.text(),
+        styleSheet(root, base + tool.style),
+        tool.shell ? null : styleSheet(root, '/web/search-panel.css'),
+      ]);
+      const template = new DOMParser().parseFromString(html, 'text/html');
+      template.querySelectorAll('script').forEach(script => script.remove());
+      const shell = create('div', tool.shell || 'searchShell');
       shell.append(...template.body.children);
-      root.replaceChildren(style, shell);
-      client.mountReview(root);
+      waiting.replaceWith(shell);
+      const client = await import(base + tool.script + (retry ? '?retry=' + Date.now() : ''));
+      if (tool.shell) {
+        client.mountReview(root);
+      }
     } catch {
-      reviewLoading = null;
-      const retry = create('button', '', '商品复核加载失败，点击重试');
-      retry.onclick = () => { reviewLoading = loadReview(page); };
-      root.replaceChildren(retry);
+      panels.delete(page);
+      const again = control(tool.title + '加载失败，点击重试', () => mount(page, tool, true));
+      root.replaceChildren(again);
+      if (page === $('filmsPage')) {
+        const slot = document.createElement('slot');
+        slot.name = 'records';
+        root.append(slot);
+      }
     }
   }
 
+  function mount(page, tool, retry = false) {
+    if (panels.has(page)) {
+      page.dispatchEvent(new Event(tool.shell ? 'reviewvisible' : 'panelshow'));
+      return;
+    }
+    if (!page.shadowRoot) {
+      const root = page.attachShadow({ mode: 'open' });
+      root.addEventListener('play', event => {
+        if (page.hidden) {
+          event.target.pause();
+        }
+      }, true);
+    }
+    panels.add(page);
+    void loadPanel(page, tool, retry);
+  }
+
+  function search(key, item = '') {
+    const page = $(key + 'Page');
+    const tool = searches[key];
+    if (page.hidden) {
+      leavePanels();
+      $('player').pause();
+      libraryView?.hide();
+      recordPage.hide();
+      workflowPanel.close();
+      document.body.classList.add('inSearch');
+      page.hidden = false;
+      $('desk').removeAttribute('aria-current');
+    }
+    page.dataset.item = item;
+    navigation('#' + key);
+    document.title = tool.title + ' · 剪序';
+    mount(page, tool);
+  }
+
   function review() {
-    leaveLedger();
     const page = $('reviewPage');
     if (!page.hidden) {
       return;
     }
+    leavePanels();
     $('player').pause();
     libraryView?.hide();
     recordPage.hide();
@@ -185,15 +264,15 @@ const workspace = (() => {
     document.body.classList.add('inReview');
     $('desk').removeAttribute('aria-current');
     $('reviewTab').setAttribute('aria-current', 'page');
-    document.title = '素材清洗 · 剪序';
-    reviewLoading ||= loadReview(page);
-    reviewLoading.then(() => page.dispatchEvent(new Event('reviewvisible')));
+    document.title = '导入与复核 · 剪序';
+    mount(page, { title: '素材复核', shell: 'reviewShell', html: 'materials.html',
+      style: 'materials.css', script: 'materials.js' });
   }
   function library() {
     if (libraryView?.visible()) {
       return;
     }
-    hideReview();
+    leavePanels();
     workflowPanel.close();
     recordPage.hide();
     address('#library');
@@ -201,7 +280,7 @@ const workspace = (() => {
     libraryView.show();
   }
   function home() {
-    hideReview();
+    leavePanels();
     libraryView?.hide();
     recordPage.hide();
     workflowPanel.close();
@@ -211,9 +290,10 @@ const workspace = (() => {
     }
   }
   function enterFlow() {
+    navigation('#workflow');
     const fromLedger = !$('ledgerPage').hidden;
     const fromReview = !$('reviewPage').hidden;
-    hideReview();
+    leavePanels();
     const fromRecords = recordPage.visible();
     const fromLibrary = Boolean(libraryView?.visible());
     libraryView?.hide();
@@ -223,7 +303,7 @@ const workspace = (() => {
       window.history.pushState(origin, '', location.pathname + location.search + '#workflow');
     }
     const previous = window.history.state;
-    const label = previous?.fromLedger ? '返回上架与审核' : previous?.fromReview ? '返回素材清洗' : previous?.fromLibrary ?
+    const label = previous?.fromLedger ? '返回上架与审核' : previous?.fromReview ? '返回导入与复核' : previous?.fromLibrary ?
       '返回素材库' : previous?.fromRecords ? '返回成片记录' : '返回创作台';
     $('flowClose').title = label;
     $('flowClose').setAttribute('aria-label', label);
@@ -239,7 +319,7 @@ const workspace = (() => {
     }
   }
   async function history(mode, reload = true, targetFile = '') {
-    hideReview();
+    leavePanels();
     libraryView?.hide();
     workflowPanel.close();
     address('#records');
@@ -268,7 +348,12 @@ const workspace = (() => {
     }
   }
   function route() {
-    if (location.hash === '#ledger') {
+    const films = /^#films(?:\?item=([1-9]\d{0,18}))?$/.exec(location.hash);
+    if (films) {
+      search('films', films[1]);
+    } else if (location.hash === '#shots') {
+      search('shots');
+    } else if (location.hash === '#ledger') {
       ledger();
     } else if (location.hash === '#review') {
       review();
@@ -281,7 +366,8 @@ const workspace = (() => {
     } else if (location.hash === '#workflow') {
       workflowPanel.showSelected();
     } else {
-      hideReview();
+      navigation('');
+      leavePanels();
       libraryView?.hide();
       recordPage.hide();
       workflowPanel.close();
@@ -336,14 +422,34 @@ const workspace = (() => {
     $('desk').onclick = home;
     $('shelf').onclick = library;
     $('reviewTab').onclick = review;
-    $('libraryReview').onclick = review;
+    $('materialHub').onclick = review;
+    document.addEventListener('click', event => {
+      const link = event.target.closest('a[href]');
+      if (link?.origin !== location.origin || link.pathname !== '/guanghe' || event.defaultPrevented) {
+        return;
+      }
+      if ($('reviewPage').hasAttribute('data-importing')) {
+        event.preventDefault();
+        notify('请先在素材页暂停导入，或等本批核对结束后再去选品。');
+      } else if (!state.demo && ($('prompt').value.trim() || state.assets.length || state.shots.length) &&
+          !window.confirm('进入选品页会关闭当前创作草稿。已导出的成片会保留，继续吗？')) {
+        event.preventDefault();
+      }
+    });
+    $('reviewPage').addEventListener('importprogress', event => {
+      const badge = $('importBadge');
+      badge.textContent = event.detail;
+      badge.hidden = !event.detail;
+    });
     $('pickShelf').onclick = library;
     window.addEventListener('hashchange', route);
+    if (/^#(?:films(?:\?item=[1-9]\d{0,18})?|shots)$/.test(location.hash)) {
+      route();
+    }
     $('previewPick').onchange = () => select(find($('previewPick').value));
     $('flowPick').onchange = () => select(find($('flowPick').value), 'switch');
     $('history').onclick = () => history();
     $('seeExamples').onclick = () => history('examples');
-    $('inspectClip').onclick = () => workflowPanel.showSelected();
   }
   return { init, restore, home, showRecord, enterFlow, exitFlow, route, previewChanged, saved, current: () => current };
 })();

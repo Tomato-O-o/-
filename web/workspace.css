@@ -1,23 +1,14 @@
 /* Common navigation stays in place on the desk and on every workflow tab. */
 :root{--nav-height:68px}
-#workspaceNav,.deskHeading,.assetLinks,.clipBar{
+.deskHeading,.assetLinks,.clipBar{
   display:flex;gap:10px;align-items:center
 }
-#workspaceNav{height:100%;gap:6px}
-#workspaceNav .filmShelf{color:var(--accent);white-space:nowrap;padding:9px;text-decoration:none;border-radius:8px}
-#workspaceNav .filmShelf:hover{background:#303924}
-#workspaceNav button{background:none;border:0;color:#c3c8ce;font-size:14px;height:38px}
-#workspaceNav button:hover{background:#26272a}
-#workspaceNav [aria-current=page]{background:#303924;color:var(--accent);font-weight:600}
-#workspaceNav [aria-current=page]:hover{background:#39442b}
 body.inReview > main{display:none}
 #reviewPage{height:calc(100dvh - var(--nav-height));min-height:490px;overflow:auto}
 #reviewPage[hidden]{display:none}
-#workspaceNav{min-width:0;overflow-x:auto;scrollbar-width:thin}
-#workspaceNav button{white-space:nowrap;flex-shrink:0}
 .deskHeading{justify-content:space-between;margin:0 0 26px}
 .deskHeading h1{font-size:22px;line-height:1.5;margin:0}
-.deskHeading #moreTools,.foot #inspectClip{font-size:13px;padding:0 11px;height:34px}
+.deskHeading #moreTools{font-size:13px;padding:0 11px;height:34px}
 .deskHeading #moreTools i,.foot i{width:16px;height:16px}
 #pickShelf,#seeExamples{color:var(--accent)}
 #pickShelf:hover,#seeExamples:hover{color:#d7f3ba}
@@ -32,8 +23,7 @@ body.inReview > main{display:none}
   font-size:12px;border:1px solid #594932;color:#f1c98a;background:#312b20;
   border-radius:5px;padding:2px 8px;white-space:nowrap;flex:none
 }
-#inspectClip{margin-left:auto}
-#download{color:var(--accent)}
+#download{margin-left:auto;color:var(--accent)}
 #format{min-width:0}
 .advanced .foot{flex-wrap:wrap;height:auto}
 .advanced .deskHeading{margin-bottom:12px}
@@ -67,7 +57,6 @@ body.inFlow #notice{z-index:10}
   .center{scroll-margin-top:var(--nav-height)}
   .deskHeading{margin-bottom:18px}
   .deskHeading h1{font-size:19px}
-  #workspaceNav button{font-size:13px;padding:0 10px}
 }
 @media(max-width:790px){
   #workflow[data-layout] .flowHead{display:block;padding:9px 14px 0}
@@ -77,19 +66,10 @@ body.inFlow #notice{z-index:10}
   #workflow[data-layout] #flowTabs{margin:3px 0 0;gap:14px}
   #workflow[data-layout] #flowTabs button{height:34px;padding-bottom:2px;font-size:12px}
 }
-@media(max-width:645px){
-  #workspaceNav button i,header .spacer,header .logo{display:none}
-  #workspaceNav{flex:1;justify-content:space-between;gap:2px}
-  header{padding:0 10px}
-  #workspaceNav button{padding:0 7px;height:34px}
-}
 @media(max-width:390px){
-  header strong{font-size:15px}
-  #workspaceNav button{font-size:12px;padding:0 5px}
-  .foot #inspectClip,.foot #download{font-size:12px;padding:0 7px}
+  .foot #download{font-size:12px;padding:0 7px}
 }
 
-#shopLogin { color:var(--accent); border-color:#51693f; background:#242e1d; flex:none; }
 header > strong { flex:none; }
 .cutActions { display:flex; gap:10px; }
 #inspectPlan { flex:none; height:46px; font-size:14px; }
@@ -99,8 +79,6 @@ header > strong { flex:none; }
 #workflow[data-layout] #flowPick { flex:1; width:18vw; }
 #workflow[data-layout] #flowStatus { display:block; font-size:13px; }
 @media(max-width:1180px) {
-  #workspaceNav button { padding-inline:10px; }
-  #workspaceNav button i { display:none; }
   #workflow[data-layout] .flowHead { gap:9px; }
   #workflow[data-layout] #flowTabs { gap:10px; }
 }

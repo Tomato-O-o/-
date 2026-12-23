@@ -490,10 +490,8 @@ const recordPage = (() => {
     head.append(open, register);
     const movieKey = item.file?.match(/-([0-9a-f]{32})\.mp4$/)?.[1];
     if (movieKey && state.sample?.guangheStage) {
-      const stage = create('a', 'text', '关联商品 ↗');
+      const stage = create('a', 'text', '关联商品');
       stage.href = '/guanghe?movie=' + movieKey;
-      stage.target = '_blank';
-      stage.rel = 'noopener';
       head.append(stage);
     }
     summary.replaceChildren(head, create('small', '', caption));

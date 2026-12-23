@@ -8,38 +8,41 @@
 <link rel="stylesheet" href="/web/workflow.css?v=1">
 <link rel="stylesheet" href="/web/canvas.css?v=3">
 <script defer src="/web/canvas.js?v=202612171838"></script>
-<script defer src="/web/workflow.js?v=20261221process"></script>
+<script defer src="/web/workflow.js?v=20261223nav"></script>
 <link rel="stylesheet" href="/web/intake.css?v=20261218board">
-<script defer src="/web/intake.js?v=202612180934"></script>
+<script defer src="/web/intake.js?v=20261223nav"></script>
 <script defer src="/web/studio.js?v=20261219admission"></script>
-<script defer src="/web/library.js?v=20261219admission"></script>
+<script defer src="/web/library.js?v=20261223nav"></script>
 <script defer src="/web/market.js?v=8"></script>
-<link rel="stylesheet" href="/web/workspace.css?v=4">
+<link rel="stylesheet" href="/web/workspace.css?v=5">
 <link rel="stylesheet" href="/web/compare.css?v=3">
 <script defer src="/web/originals.js?v=2"></script>
 <script defer src="/web/compare.js?v=3"></script>
 <link rel="stylesheet" href="/web/records.css?v=5">
-<script defer src="/web/records.js?v=10"></script>
+<script defer src="/web/records.js?v=11"></script>
 <script defer src="/web/material-upload.js"></script>
 <script defer src="/web/ledger.js"></script>
-<script defer src="/web/workspace.js?v=8"></script>
-<script defer src="/web/app.js?v=20261221process"></script>
+<link rel="stylesheet" href="/web/navigation.css">
+<script defer src="/web/workspace.js?v=9"></script>
+<script defer src="/web/app.js?v=20261223nav"></script>
 </head>
 <body>
-<header>
-  <div class="logo"><i data-icon="layers-subtract"></i></div>
-  <strong>剪序</strong><span class="divider"></span>
+<header class="workspaceBar">
+  <strong class="brand">剪序</strong>
   <nav id="workspaceNav" aria-label="主导航">
-    <button id="shelf" aria-controls="libraryPage"><i data-icon="photo"></i>素材库</button>
-    <button id="reviewTab" aria-controls="reviewPage"><i data-icon="clipboard-text"></i>素材清洗</button>
-    <button id="desk" aria-current="page"><i data-icon="scissors"></i>创作台</button>
-    <button id="flowOpen" aria-controls="workflow" aria-expanded="false"><i data-icon="layout-dashboard"></i>生成过程</button>
-    <a class="filmShelf" href="/films/" target="_blank" rel="noopener">成片库 ↗</a>
-    <button id="history" aria-controls="recordsPage"><i data-icon="history"></i>成片记录</button>
-    <button id="ledgerTab" aria-controls="ledgerPage"><i data-icon="circle-check"></i>上架与审核</button>
-    <a id="ghStage" href="/guanghe" target="_blank" rel="noopener" hidden>光合准备 ↗</a>
+    <button id="materialHub" aria-controls="materialNav">素材<span id="importBadge" hidden></span></button>
+    <button id="desk" aria-current="page">创作台</button>
+    <a id="filmShelf" href="#films" aria-controls="filmsPage">成片库</a>
+    <a id="ghStage" href="/guanghe" hidden>光合准备</a>
+    <button id="ledgerTab" aria-controls="ledgerPage">上架审核</button>
   </nav>
-  <div class="spacer"></div>
+  <nav id="materialNav" aria-label="素材管理" hidden>
+    <button id="reviewTab" aria-controls="reviewPage">导入与复核</button>
+    <button id="shelf" aria-controls="libraryPage">原片库</button>
+    <a id="shotShelf" href="#shots" aria-controls="shotsPage">镜头检索</a>
+  </nav>
+  <button id="flowOpen" aria-controls="workflow" aria-expanded="false"><i data-icon="layout-dashboard"></i>生成过程</button>
+  <a id="backToFilms" href="#films" hidden>返回成片库</a>
   <a id="shopLogin" href="https://creator.guanghe.taobao.com/page/workspace/tb" target="_blank" rel="noreferrer" title="优先使用已登录的店铺，登录失效时由淘宝提示">店铺登录 ↗</a>
 </header>
 <main>
@@ -172,7 +175,6 @@
         <small>请保持剪辑服务运行</small></div>
     </div>
     <div class="row foot"><small id="format"></small>
-      <button id="inspectClip" hidden><i data-icon="layout-dashboard"></i>生成过程</button>
       <a id="download" download><i data-icon="download"></i>保存 MP4</a></div>
   </section>
   <section class="right advancedOnly">
@@ -205,12 +207,14 @@
     <tbody id="ledgerRows"></tbody></table>
   </div>
 </div>
-<div id="reviewPage" role="main" aria-labelledby="reviewTab" hidden></div>
+<div id="reviewPage" role="main" aria-labelledby="reviewTab" data-base="/web/" hidden></div>
+<div id="filmsPage" class="searchPage" role="main" aria-labelledby="filmShelf" data-base="/films/" hidden>
+  <button id="history" slot="records" aria-controls="recordsPage">成片记录</button>
+</div>
+<div id="shotsPage" class="searchPage" role="main" aria-labelledby="shotShelf" data-base="/shots/" hidden></div>
 <div id="libraryPage" role="main" aria-labelledby="libraryHeading" hidden>
   <div class="libraryTop">
-    <h1 id="libraryHeading">素材库</h1>
-    <a class="text" href="/shots/" target="_blank" rel="noopener">镜头检索 ↗</a>
-    <button class="text" id="libraryReview">清洗与复核</button>
+    <h1 id="libraryHeading">原片库</h1>
     <div id="libraryStatus" class="intakeStatus" role="status"></div>
     <div id="libraryTools" class="intakeToolbar"></div>
   </div>

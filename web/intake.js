@@ -168,10 +168,12 @@ const libraryIntake = (() => {
       const stamp = parts[2] + '/' + parts[3] + ' ' + parts[4] + ':' + parts[5];
       const link = create('a', '', ref.title || ref.file);
       link.href = '/?record=' + parts[7] + '#records';
-      link.target = '_blank';
-      link.rel = 'noopener';
+      link.onclick = event => {
+        event.preventDefault();
+        workspace.showRecord(ref.file);
+      };
       const usage = ref.shots ? ref.shots + ' 镜 · ' + ref.seconds + ' 秒' : '仅选入';
-      link.append(create('small', '', stamp + '　' + usage + ' ↗'));
+      link.append(create('small', '', stamp + '　' + usage));
       details.append(link);
     }
     return details;

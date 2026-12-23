@@ -21,7 +21,7 @@ backend = folder / 'resources/engine'
 with socket.socket() as s:
     s.bind(('127.0.0.1',0))
     port=s.getsockname()[1]
-for file in (backend/'app.py',app/'policy.cjs'):
+for file in (backend/'app.py',app/'policy.cjs',app/'preload.cjs'):
     file.write_text(file.read_text('utf8').replace('18730',str(port)),encoding='utf8')
 file=backend/'service.py'
 file.write_text(file.read_text('utf8').replace('    import app\n',

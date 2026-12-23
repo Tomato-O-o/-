@@ -350,7 +350,7 @@ const workflowPanel = (() => {
     $('player').pause();
     $('workflow').hidden = false;
     document.querySelector('main').inert = true;
-    $('desk').removeAttribute('aria-current');
+    $('desk').setAttribute('aria-current', 'page');
     $('flowOpen').setAttribute('aria-current', 'page');
     document.body.classList.add('inFlow');
     $('flowOpen').setAttribute('aria-expanded', 'true');
@@ -547,7 +547,7 @@ const workflowPanel = (() => {
       imageInfo(live, job);
     }
   }
-  function exporting() {
+  function exporting(show = true) {
     if (!linked && live.file) {
       reset('正在剪辑');
     }
@@ -560,6 +560,9 @@ const workflowPanel = (() => {
     live.rendering = true;
     live.timeline = [];
     live.percent = 0;
+    if (!show) {
+      return;
+    }
     if (!visible() || shown !== live) {
       open(live, 'graph');
     } else {

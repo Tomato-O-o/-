@@ -56,7 +56,7 @@ if (window.jianxuBrowser) {
   desktopSession.then(info => {
     if (info.assist) {
       document.title = '选品自动填表 · 剪序';
-      document.querySelector('header strong').textContent = '选品自动填表';
+      document.getElementById('ghStage').textContent = '选品填表';
       document.querySelector('.lock').textContent = '自动上传 · 手动发布';
       document.getElementById('batchMode').hidden = true;
       document.getElementById('assistPanel').hidden = false;

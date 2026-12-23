@@ -2,8 +2,8 @@
 
 const el = id => document.getElementById(id);
 if (location.port === '18731') {
-  document.querySelector('header a[href="/shots/"]')?.remove();
-  el('filmShelf')?.remove();
+  el('workspaceNav').hidden = true;
+  el('batchMaterials').href = '/web/materials.html';
 }
 const fields = ['shop', 'name', 'spec', 'title', 'description', 'channel', 'declaration'];
 const products = new Map();

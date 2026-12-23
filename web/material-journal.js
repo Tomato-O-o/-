@@ -3,8 +3,8 @@
 // One resumable batch per shop in this local profile. Never put file bytes into IndexedDB.
 const table = 'batches';
 const states = new Set(['新增', '已在库', '正在导入', '待核对', '未发送', '失败']);
-const unavailable = '无法读写本机续传记录，请检查磁盘空间并重新打开素材清洗。';
-const changed = '本批记录已在其他窗口变化，请重新打开素材清洗后核对。';
+const unavailable = '无法读写本机续传记录，请检查磁盘空间并重新打开「导入与复核」。';
+const changed = '本批记录已在其他窗口变化，请重新打开「导入与复核」后核对。';
 let database;
 
 function open() {

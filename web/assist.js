@@ -2,6 +2,10 @@
 
 function startProductAssist(browserApi, navigate, supportsPicker, generatedFill) {
   const enabled = el('autoUpload');
+  const pausePreference = 'jianxu.assistPaused';
+  if (sessionStorage.getItem(pausePreference) === '1') {
+    enabled.checked = false;
+  }
   const list = el('matchList');
   const product = el('matchProduct');
   const initial = el('assistState').textContent;
@@ -29,7 +33,7 @@ function startProductAssist(browserApi, navigate, supportsPicker, generatedFill)
     el('uploadNotice').hidden = true;
     el('uploadNotice').textContent = '';
     if (el('filmShelf')) {
-      el('filmShelf').href = '/films/';
+      el('filmShelf').href = '/#films';
     }
     el('assistNext').hidden = true;
     document.querySelector('.lock').textContent = enabled.checked ? '自动上传 · 手动发布' : '已暂停自动上传';
@@ -118,6 +122,7 @@ function startProductAssist(browserApi, navigate, supportsPicker, generatedFill)
     void resume(record.draft);
   });
   enabled.onchange = () => {
+    sessionStorage.setItem(pausePreference, enabled.checked ? '0' : '1');
     document.querySelector('.lock').textContent = enabled.checked ? '自动上传 · 手动发布' : '已暂停自动上传';
     reset();
   };
@@ -257,7 +262,7 @@ function startProductAssist(browserApi, navigate, supportsPicker, generatedFill)
       el('uploadNotice').hidden = false;
     }
     if (el('filmShelf') && /^[1-9]\d{0,18}$/.test(result.itemId)) {
-      el('filmShelf').href = '/films/?item=' + result.itemId;
+      el('filmShelf').href = '/#films?item=' + result.itemId;
     }
     // A running desktop from before the multi-selection update returns a single movie.
     const options = result.matches || (result.movie ? [{ key: result.movie, goal: '匹配成片' }] : []);

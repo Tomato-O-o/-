@@ -58,11 +58,9 @@ label small{display:inline}
 #browserState{font-size:13px;color:var(--lime);padding-left:5px;width:245px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .native header{position:sticky;top:0;z-index:3;gap:12px;padding:0 16px;white-space:nowrap}
 .native #portal{font-size:13px}
-#filmShelf{background:#304028;color:var(--lime);border-radius:7px;padding:6px 10px;white-space:nowrap;font-weight:600}
 .native #desktopBar{min-width:0}
 .native #desktopBar button{flex:none}
 .native #browserState{min-width:0}
-@media(max-width:1250px){.productAssist header{gap:8px;font-size:13px}.productAssist header strong{display:none}}
 @media(max-width:1150px){.native header{gap:8px}.native #browserState{max-width:150px}}
 .embedded main{margin:0;padding:10px;display:flex;flex-direction:column;gap:10px;width:clamp(348px,31vw,462px)}
 .embedded aside{position:static;height:auto;display:grid;grid-template-columns:1fr 1fr;align-items:center;gap:4px 12px}

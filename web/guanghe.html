@@ -7,6 +7,7 @@
 <link rel="icon" href="/web/icons/layers-subtract.svg">
 <link rel="stylesheet" href="/web/guanghe.css">
 <link rel="stylesheet" href="/web/guanghe-batch.css">
+<link rel="stylesheet" href="/web/navigation.css">
 <script defer src="/web/guanghe.js"></script>
 <script defer src="/web/assist-cut.js"></script>
 <script defer src="/web/assist.js"></script>
@@ -14,7 +15,15 @@
 <script defer src="/web/guanghe-batch.js"></script>
 </head>
 <body>
-<header><a href="/" class="brand">剪序</a><a href="/#records">成片记录</a><a href="/#ledger">上架与审核</a><a href="/shots/" target="_blank" rel="noopener">镜头检索 ↗</a><a id="filmShelf" href="/films/" target="_blank" rel="noopener">成片库 ↗</a><strong>光合准备</strong>
+<header class="workspaceBar">
+  <span class="brand">剪序</span>
+  <nav id="workspaceNav" aria-label="主导航">
+    <a id="materialHub" href="/#review">素材</a>
+    <a id="desk" href="/">创作台</a>
+    <a id="filmShelf" href="/#films">成片库</a>
+    <strong id="ghStage" aria-current="page">光合准备</strong>
+    <a id="ledgerTab" href="/#ledger">上架审核</a>
+  </nav>
   <button type="button" id="batchMode" aria-pressed="false">批量复核</button>
   <span class="lock">仅本机草稿 · 发布已关闭</span>
   <a href="https://creator.guanghe.taobao.com/" target="_blank" rel="noreferrer" id="portal">打开光合后台 ↗</a>
@@ -30,7 +39,7 @@
 <section id="batchTools" hidden>
   <div class="row">
     <h2>批量复核</h2>
-    <a href="/web/materials.html" target="_blank" rel="noopener">素材商品复核</a>
+    <a id="batchMaterials" href="/#review">素材商品复核</a>
     <input id="batchShop" placeholder="填写本店名称" maxlength="80" aria-label="复核店铺">
     <button id="loadBatch">读取队列</button>
     <button id="inspectShop" hidden>打开光合核对店铺</button>

@@ -20,8 +20,11 @@ class DesktopShots(unittest.TestCase):
         route = '/shots/search'
         query = dict(subject='玻璃碗', action='打入鸡蛋', low=2000, high=4000)
         self.assertEqual(client.post(route, headers=headers, json=query).status_code, 403)
-        self.assertIn('/shots/', client.get('/').text)
-        self.assertIn('/shots/', client.get('/guanghe').text)
+        html = client.get('/').text
+        self.assertIn('data-base="/shots/"', html)
+        self.assertIn('id="shotShelf" href="#shots"', html)
+        self.assertNotRegex(html, r'<a [^>]*id="shotShelf"[^>]*target=')
+        self.assertIn('id="materialHub" href="/#review"', client.get('/guanghe').text)
         self.assertEqual(client.get('/shots/').status_code, 200)
         self.assertEqual(client.get('/shots/desk.js').status_code, 200)
         for invalid in ({'Origin':'http://localhost'}, {'X-JX':'0'}, {'X-Local-Edit':'0'}):

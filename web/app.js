@@ -970,7 +970,7 @@ function init() {
     state.sample = await request('/setup');
     $('ghStage').hidden = !state.sample.guangheStage;
     if (window.jianxuWorks) {
-      $('ghStage').textContent = '选品自动填表 ↗';
+      $('ghStage').textContent = '选品填表';
     }
     $('cutMode').value = 'local';
     $('cutMode').querySelector('[value="ai"]').disabled = !state.sample.ai;
@@ -985,10 +985,14 @@ function init() {
     const active = localStorage.getItem('activeJob');
     if (active) {
       showProgress('正在查询上次剪辑', 1);
-      workflowPanel.exporting();
+      const keepPage = ['#films', '#shots', '#review', '#ledger'].includes(location.hash.split('?')[0]);
+      workflowPanel.exporting(!keepPage);
+      if (keepPage) {
+        workspace.route();
+      }
       await watch(active);
       $('previewLabel').textContent = '上次导出 · ' + $('previewLabel').textContent;
-    } else if (['#library', '#review', '#records', '#workflow', '#ledger'].includes(location.hash)) {
+    } else if (location.hash && !document.body.classList.contains('inSearch')) {
       workspace.route();
     } else if (new URLSearchParams(location.search).get('film') === 'beans') {
       openBeanCases();

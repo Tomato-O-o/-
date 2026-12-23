@@ -1,4 +1,8 @@
-const el = id => document.getElementById(id);
+const host = document.getElementById('filmsPage');
+const root = host?.shadowRoot || document;
+const base = host ? host.dataset.base.slice(0, -1) : '.';
+const integrated = Boolean(host) || location.pathname.startsWith('/films/');
+const el = id => root.getElementById(id);
 const state = { seq: 0, view: 'pick', filter: 0, products: new Map(), rows: [] };
 const groupNames = {
   'sources+workflow': '有流程和来源', sources: '只有来源', none: '无流程和来源', invalid: '附属记录异常',
@@ -29,7 +33,7 @@ function failed(error) {
 }
 
 async function read(url, body) {
-  const response = await fetch('.' + url, body ? {
+  const response = await fetch(base + url, body ? {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-JX': '1', 'X-Local-Edit': '1' },
     body: JSON.stringify(body),
   } : {});
@@ -55,7 +59,36 @@ function clearResult() {
 }
 
 function start() {
-  const box = notice('先选择商品', '从店铺目录选择商品，按画幅和时长核对已有成片。查询不会启动剪辑。');
+  const box = notice('选择商品查看可用成片', '点击商品直接查找，查询不会启动剪辑。');
+  if (host) {
+    const term = el('term').value.trim().toLowerCase();
+    const matches = state.catalog.filter(item => item.name.toLowerCase().includes(term) || String(item.id).includes(term));
+    const choices = node('div', '', 'catalogChoices');
+    for (const item of matches.slice(0, 6)) {
+      const option = button(item.name, () => {
+        el('term').value = item.name + ' · ' + item.id;
+        void lookup();
+      });
+      option.title = item.name;
+      option.append(node('small', '编号 ' + item.id));
+      choices.append(option);
+    }
+    if (choices.childElementCount) {
+      if (term) {
+        box.querySelector('h2').textContent = '找到 ' + matches.length + ' 件商品';
+      }
+      if (matches.length > choices.childElementCount) {
+        box.querySelector('p').textContent = '列出前 6 件，点击查找成片。可继续输入商品名称或编号缩小范围。';
+      }
+      box.append(choices);
+    } else if (state.catalog.length) {
+      box.replaceChildren(node('h2', '未找到匹配的商品'), node('p', '请换个关键词，或核对商品编号。'));
+    } else {
+      box.replaceChildren(node('h2', '本店暂无商品'), node('p', '请先核对店铺和本机商品目录。'));
+    }
+    el('results').replaceChildren(box);
+    return;
+  }
   box.append(archiveActions());
   el('results').replaceChildren(box);
 }
@@ -77,14 +110,18 @@ function switchView(view) {
   el('stockRows').replaceChildren();
   clearResult();
   state.view = view;
-  for (const tab of document.querySelectorAll('nav button')) {
+  for (const tab of root.querySelectorAll('nav button')) {
     const selected = tab.dataset.view === view;
     tab.classList.toggle('active', selected);
     tab.setAttribute('aria-pressed', String(selected));
     el(tab.dataset.view).hidden = !selected;
   }
   if (view === 'pick') {
-    start();
+    if (state.products.has(el('term').value.trim())) {
+      void lookup();
+    } else {
+      start();
+    }
   } else if (view === 'production') {
     void loadStock();
   }
@@ -108,13 +145,13 @@ function stockCard(row) {
   const body = node('div', '', 'mix-body');
   body.append(media, trace);
   const play = button('播放库存试片', () => {
-    for (const other of document.querySelectorAll('video')) {
+    for (const other of root.querySelectorAll('video')) {
       if (other !== media) {
         other.pause();
       }
     }
     media.hidden = false;
-    media.src = './p1/production/' + row.id + '?' + new URLSearchParams({ shop: state.shop });
+    media.src = base + '/p1/production/' + row.id + '?' + new URLSearchParams({ shop: state.shop });
     media.play().catch(() => {
       if (box.isConnected && media.error) {
         box.querySelector('p').textContent = '试片播放失败，原片或授权可能已变化，请刷新。';
@@ -200,7 +237,7 @@ async function loadStock(change = false) {
     state.stock = data;
     renderStock(data);
     toggle.disabled = false;
-    if (data.enabled || !data.updated) {
+    if (!host?.hidden && (data.enabled || !data.updated)) {
       state.stockTimer = setTimeout(() => loadStock(), 8000);
     }
   } catch (error) {
@@ -323,7 +360,7 @@ function renderMatches(data, params, expanded = false) {
       archiveActions());
   }
   el('results').replaceChildren(box);
-  if (location.pathname.startsWith('/films/')) {
+  if (integrated) {
     for (const row of data.stock || []) {
       box.before(stockCard(row));
     }
@@ -358,6 +395,9 @@ function renderMatches(data, params, expanded = false) {
 }
 
 async function lookup() {
+  if (!state.ready || state.view !== 'pick') {
+    return;
+  }
   clearResult();
   const seq = state.seq;
   const name = el('term').value.trim();
@@ -372,7 +412,7 @@ async function lookup() {
   el('results').textContent = '正在核对成片和使用范围…';
   try {
     const data = await read('/p1/matches?' + new URLSearchParams(params));
-    if (location.pathname.startsWith('/films/') && seq === state.seq) {
+    if (integrated && seq === state.seq) {
       if (params.ratio === '3:4') {
         const stock = await read('/p1/production?' + new URLSearchParams({ shop: state.shop, item }));
         data.stock = stock.rows.filter(row => low <= row.seconds && row.seconds <= high).slice(0, 3);
@@ -452,13 +492,34 @@ function stats(index) {
   showHistory();
 }
 
+function openProduct() {
+  const item = host ? host.dataset.item : new URLSearchParams(location.search).get('item');
+  if (!item) {
+    state.routeItem = '';
+    return;
+  }
+  if (item === state.routeItem) {
+    return;
+  }
+  state.routeItem = item;
+  const selected = state.catalog.find(row => row.id === item);
+  el('term').value = selected ? selected.name + ' · ' + selected.id : '';
+  el('ratio').value = '3:4';
+  switchView('pick');
+  if (!selected) {
+    el('results').replaceChildren(notice('当前店铺目录中未找到该商品',
+      '请核对店铺及商品编号，再从上方目录选择。'));
+  }
+}
+
 async function load() {
   clearResult();
   el('search').disabled = true;
   try {
     const catalog = await read('/p1/catalog');
     state.shop = catalog.shop;
-    el('shop').textContent = catalog.shop + '　·　本机试点';
+    state.catalog = catalog.items;
+    el('shop').textContent = catalog.shop + '　·　' + catalog.items.length + ' 件商品';
     const query = '?' + new URLSearchParams({ shop: state.shop });
     const [data, topics] = await Promise.all([read('/p1/films' + query), read('/p1/topics' + query)]);
     state.products.clear();
@@ -479,18 +540,10 @@ async function load() {
     }
     state.ready = true;
     el('search').disabled = false;
-    switchView(state.view);
-    const item = new URLSearchParams(location.search).get('item');
-    if (item) {
-      const selected = catalog.items.find(row => row.id === item);
-      if (selected) {
-        el('term').value = selected.name + ' · ' + selected.id;
-        el('ratio').value = '3:4';
-        await lookup();
-      } else {
-        el('results').replaceChildren(notice('当前店铺目录中未找到该商品',
-          '请核对店铺及商品编号，再从上方目录选择。'));
-      }
+    if (host?.dataset.item || (!host && new URLSearchParams(location.search).get('item'))) {
+      openProduct();
+    } else {
+      switchView(state.view);
     }
   } catch (error) {
     state.ready = false;
@@ -498,23 +551,49 @@ async function load() {
   }
 }
 
-for (const tab of document.querySelectorAll('nav button')) {
+if (host) {
+  const heading = root.querySelector('header');
+  heading.prepend(root.querySelector('h1'));
+  heading.append(el('stamp'));
+}
+host?.addEventListener('panelhide', () => clearTimeout(state.stockTimer));
+host?.addEventListener('panelshow', () => {
+  if (state.ready) {
+    openProduct();
+    if (state.view === 'production') {
+      void loadStock();
+    }
+  }
+});
+for (const tab of root.querySelectorAll('nav button')) {
   tab.addEventListener('click', () => {
-    if (state.ready) {
+    if (state.ready && tab.dataset.view !== state.view) {
       switchView(tab.dataset.view);
     }
   });
 }
 for (const id of ['term', 'low', 'high', 'ratio']) {
-  el(id).addEventListener('input', clearResult);
-  el(id).addEventListener('change', lookup);
+  el(id).addEventListener('input', () => {
+    if (!state.ready) {
+      return;
+    }
+    clearResult();
+    if (host && !state.products.has(el('term').value.trim())) {
+      start();
+    }
+  });
+  el(id).addEventListener('change', () => {
+    if (!host || state.products.has(el('term').value.trim())) {
+      void lookup();
+    }
+  });
 }
 el('query').addEventListener('input', showHistory);
 el('aspect').addEventListener('change', showHistory);
 el('search').addEventListener('click', lookup);
-el('stockTab').hidden = !location.pathname.startsWith('/films/');
+el('stockTab').hidden = !integrated;
 el('stockRefresh').addEventListener('click', () => loadStock());
 el('stockToggle').addEventListener('click', () => loadStock(true));
-el('media').addEventListener('play', () => document.querySelector('.mix-body video')?.pause());
+el('media').addEventListener('play', () => root.querySelector('.mix-body video')?.pause());
 el('retry').addEventListener('click', () => (state.ready ? lookup() : load()));
 load();

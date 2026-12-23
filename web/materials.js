@@ -106,7 +106,7 @@ export function mountReview(root) {
     recent = enabled;
     text('queueLabel', recent ? '手动导入' : '素材队列');
     el('recent').setAttribute('aria-pressed', String(recent));
-    el('recent').textContent = recent ? '返回全部' : '手动导入';
+    el('recent').textContent = recent ? '返回全部' : '仅看导入';
     el('filter').value = '';
     el('single').checked = false;
     page = 0;
@@ -243,6 +243,8 @@ export function mountReview(root) {
     clearTimeout(refreshTimer);
     batch = null;
     batchPhase = '';
+    root.host?.removeAttribute('data-importing');
+    root.host?.dispatchEvent(new CustomEvent('importprogress', { detail: '' }));
     el('report').hidden = true;
     el('pauseUpload').hidden = true;
     el('discardPrompt').hidden = true;
@@ -283,6 +285,9 @@ export function mountReview(root) {
     const summary = materialUpload.progress(current);
     const { counts, received, total, percent, issues, indexing } = summary;
     const status = batchLabel(summary);
+    const badge = received < total ? percent + '%' : '';
+    root.host?.toggleAttribute('data-importing', Boolean(batchPhase));
+    root.host?.dispatchEvent(new CustomEvent('importprogress', { detail: badge }));
     const progress = el('batchProgress');
     el('report').hidden = !total;
     el('batchHint').hidden = batchPhase !== 'sending';
@@ -389,7 +394,7 @@ export function mountReview(root) {
       if (current.items.some(item => item.state === '待核对')) {
         notify('仍有文件缺少回执。可核对原片或只继续未发送文件，待核对项不会重传。', true);
       } else if (current.items.some(item => item.state === '未发送')) {
-        notify('进度已保存。重新打开本店的素材清洗，可从下一份继续导入。');
+        notify('进度已保存。重新打开本店的「导入与复核」，可从下一份继续导入。');
       }
     } catch (error) {
       const reason = error.message || '列表刷新失败';
@@ -652,8 +657,9 @@ export function mountReview(root) {
 
   async function sync(ids) {
     const shop = el('shop').value;
-    const previous = data?.shop === shop ? row?.id : null;
-    if (!shop || data?.shop !== shop) {
+    const shopChanged = data?.shop !== shop;
+    const previous = shopChanged ? null : row?.id;
+    if (!shop || shopChanged) {
       show(null);
       covers.disconnect();
       drafts.clear();
@@ -664,7 +670,9 @@ export function mountReview(root) {
       data = null;
     }
     if (!shop) {
-      notify('请先选定店铺。没有记录时，在光合批量复核中查询本店商品后重新打开。');
+      notify(root.host && allowImport && el('shop').options.length === 1 ?
+        '暂无店铺目录。可到原片库点「仅本机入库」，该方式不支持断点续接。' :
+        '请先选定店铺。没有记录时，在光合批量复核中查询本店商品后重新打开。');
       return;
     }
     notify('正在核对本机素材、登记编号和本店商品…');
@@ -674,7 +682,7 @@ export function mountReview(root) {
     text('inventory', data.rows.length + ' 条素材 · 本店缓存 ' + Object.keys(data.products).length + ' 件');
     if (ids?.size) {
       toggleRecent([...ids].every(id => data.rows.some(item => item.id === id && item.video && item.process?.uploaded)));
-    } else if (!previous && data.rows.some(item => item.video && item.process?.uploaded)) {
+    } else if (shopChanged && data.rows.some(item => item.video && item.process?.uploaded)) {
       toggleRecent(true);
     }
     draw(ids?.size ? [...ids][0] : previous);
@@ -858,7 +866,11 @@ export function mountReview(root) {
   };
   async function initialize() {
     const info = await request('/materials/status');
-    el('editor').hidden = root !== document || !['18733', '18734'].includes(location.port);
+    if (location.port === '18731') {
+      el('editor').href = '/guanghe?review=1';
+      text('editor', '返回批量复核');
+    }
+    el('editor').hidden = root !== document || !['18731', '18733', '18734'].includes(location.port);
     allowImport = info.canImport;
     if (info.shops.length !== 1) {
       el('shop').add(new Option('选择店铺', ''));
@@ -866,6 +878,12 @@ export function mountReview(root) {
     info.shops.forEach(shop => el('shop').add(new Option(shop, shop)));
     await openShop();
   }
+  window.addEventListener('beforeunload', event => {
+    if (batchPhase) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  });
   root.host?.addEventListener('reviewvisible', () => {
     if (!busy && data && !batch && !el('check').checked && !el('note').value && !chosen) {
       run(openShop);

@@ -185,6 +185,7 @@ function createLibraryPage() {
   let analyzingId = '';
   let savedTop = 0;
   const upload = create('input');
+  let importRevision = 0;
   upload.type = 'file';
   upload.hidden = true;
   upload.multiple = true;
@@ -198,7 +199,9 @@ function createLibraryPage() {
   find.maxLength = 120;
   find.placeholder = '搜索商品标签、文件或动作';
   find.setAttribute('aria-label', find.placeholder);
-  const add = create('button', 'primary', '上传视频');
+  const add = create('button', 'primary', '仅本机入库');
+  add.title = '尚无店铺目录时可直接入库，此入口不支持中断续接';
+  add.hidden = true;
   add.prepend(icon('upload'));
   const archive = create('button', 'text', '已移出');
   const checked = new Set();
@@ -1573,6 +1576,18 @@ function createLibraryPage() {
   };
   function show() {
     $('player').pause();
+    // Stores use the one resumable entry in 导入与复核. Keep local intake for an empty catalog.
+    const turn = ++importRevision;
+    add.hidden = true;
+    request('/materials/status').then(info => {
+      if (turn === importRevision && visible()) {
+        add.hidden = !info.canImport || info.shops.length > 0 || Boolean(state.sample?.filmPreview);
+      }
+    }).catch(() => {
+      if (turn === importRevision && visible()) {
+        notify('暂时无法确认可用的导入方式，请在导入与复核中重试。');
+      }
+    });
     document.body.classList.add('inLibrary');
     page.hidden = false;
     $('desk').removeAttribute('aria-current');

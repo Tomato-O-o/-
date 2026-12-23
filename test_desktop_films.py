@@ -23,8 +23,11 @@ class DesktopFilms(unittest.TestCase):
         client = TestClient(app.app, base_url=app.URL)
         self.addCleanup(client.close)
         with self.subTest("mounted library"):
-            self.assertIn("/films/", client.get("/").text)
-            self.assertIn("/films/", client.get("/guanghe").text)
+            for path, route in [("/", "#films"), ("/guanghe", "/#films")]:
+                html = client.get(path).text
+                self.assertIn(f'id="filmShelf" href="{route}"', html)
+                self.assertNotRegex(html, r'<a [^>]*id="filmShelf"[^>]*target=')
+            self.assertIn('data-base="/films/"', client.get("/").text)
             self.assertEqual(client.get("/films/p1/catalog").status_code, 403)
             self.assertEqual(client.get("/films/").status_code, 200)
             for route in ["app.css", "app.js", "p1/catalog"]:

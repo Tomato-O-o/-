@@ -42,7 +42,6 @@ let running = false;
 let browserSession;
 let shopSession;
 let worksWindow;
-const libraryWindows = new Map();
 let stopMonitor;
 let auditReader;
 
@@ -629,83 +628,38 @@ async function action(event, op, term) {
   }
 }
 
-async function openLibrary(route, title, item = '') {
-  const target = localOrigin + route + (item ? '?item=' + item : '');
-  const existing = libraryWindows.get(route);
-  if (existing && !existing.isDestroyed()) {
-    if (existing.isMinimized()) {
-      existing.restore();
-    }
-    if (item && existing.webContents.getURL() !== target) {
-      try {
-        await existing.loadURL(target);
-      } catch {
-        if (!existing.isDestroyed()) {
-          dialog.showErrorBox('剪序', '商品切换失败，请核对当前商品。');
-        }
-        return;
-      }
-    }
-    if (!existing.isDestroyed()) {
-      existing.show();
-      existing.focus();
-    }
+async function openWorkspace(route) {
+  if (running || searching) {
+    notify('正在处理商品，完成后再切换。');
     return;
   }
-  const child = new BrowserWindow({
-    title: '剪序 ' + app.getVersion() + ' · ' + title,
-    width: 1390, height: 900, minWidth: 860, minHeight: 620,
-    show: false, autoHideMenuBar: true, webPreferences: sandbox,
-  });
-  libraryWindows.set(route, child);
-  child.setMenu(null);
-  child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  child.webContents.on('will-navigate', event => event.preventDefault());
-  child.webContents.on('page-title-updated', event => event.preventDefault());
-  child.once('closed', () => {
-    if (libraryWindows.get(route) === child) {
-      libraryWindows.delete(route);
-    }
-  });
-  try {
-    await child.loadURL(target);
-    if (!child.isDestroyed()) {
-      child.show();
-      child.focus();
-    }
-  } catch {
-    if (!child.isDestroyed()) {
-      child.close();
-      dialog.showErrorBox('剪序', title + '未打开，请检查本机服务。');
+  const current = win.webContents.getURL();
+  const target = new URL(route, localOrigin);
+  if (current && target.pathname === '/' && new URL(current).pathname === '/') {
+    // Only change the fragment in the editor. A full reload would drop active file handles.
+    target.search = new URL(current).search;
+  }
+  if (target.href !== current) {
+    try {
+      await win.loadURL(target.href);
+    } catch (error) {
+      if (error.code !== 'ERR_ABORTED' && !win.isDestroyed()) {
+        dialog.showErrorBox('剪序', '页面未打开，请检查本机服务。');
+      }
     }
   }
 }
 
-const openShots = () => openLibrary('/shots/', '镜头检索台');
-const openFilms = (item = '') => openLibrary('/films/', '成片库', item);
+const openShots = () => openWorkspace('/#shots');
+const openFilms = (item = '') => openWorkspace('/#films' + (item ? '?item=' + item : ''));
 
 function trayCommands() {
   const pages = [
-    ['素材库', '/#library'], ['清洗与复核', '/#review'], ['创作台', '/#desk'],
-    ['成片记录', '/#records'], ['选品自动填表', '/guanghe'], ['上架与审核', '/#ledger'],
+    ['导入与复核', '/#review'], ['素材库', '/#library'], ['镜头检索', '/#shots'],
+    ['创作台', '/#desk'], ['成片库', '/#films'], ['成片记录', '/#records'],
+    ['选品自动填表', '/guanghe'], ['上架与审核', '/#ledger'],
   ];
-  const commands = pages.map(([label, url]) => ({
-    label,
-    run: async () => {
-      const target = localOrigin + url;
-      if (win.webContents.getURL() !== target) {
-        try {
-          await win.loadURL(target);
-        } catch (error) {
-          if (error.code !== 'ERR_ABORTED') {
-            dialog.showErrorBox('剪序', '页面未打开，请检查本机服务。');
-          }
-        }
-      }
-    },
-  }));
-  commands.splice(1, 0, { label: '镜头检索', run: openShots });
-  commands.splice(4, 0, { label: '成片库', run: openFilms });
+  const commands = pages.map(([label, route]) => ({ label, run: () => openWorkspace(route) }));
   if (release) {
     commands.push({
       label: '检查更新 · ' + app.getVersion(),
@@ -735,9 +689,9 @@ async function createWindow() {
       return { action: 'deny' };
     });
     win.once('closed', () => app.quit());
-    await win.loadURL(localOrigin + '/#library');
+    await openFilms();
     win.show();
-    return openFilms();
+    return;
   }
   if (materialWindow || editorWindow) {
     const ensureService = materialService(() => fetch(localOrigin + '/materials/status', {
@@ -810,10 +764,19 @@ async function createWindow() {
   win.webContents.on('will-navigate', event => {
     if (new URL(event.url).origin !== localOrigin) {
       event.preventDefault();
+    } else if (running || searching) {
+      event.preventDefault();
+      notify('正在处理商品，完成后再切换。');
     }
   });
-  win.webContents.on('did-start-navigation', (_event, url, sameDocument, isMainFrame) => {
-    if (isMainFrame && !sameDocument && !isStage(url)) {
+  win.webContents.on('will-prevent-unload', () => {
+    void dialog.showMessageBox(win, {
+      type: 'info', buttons: ['知道了'], message: isStage(win.webContents.getURL()) ?
+        '请先保存当前草稿或等待操作完成，再切换页面。' : '请先暂停导入或等待本批核对完成，再离开工作区。',
+    });
+  });
+  win.webContents.on('did-navigate', (_event, url) => {
+    if (!isStage(url)) {
       active = false;
       layout();
     }
@@ -831,12 +794,7 @@ async function createWindow() {
     } else if (assist && page.origin === localOrigin && page.pathname === '/' && (url === login || url === home)) {
       win.loadURL(localOrigin + '/guanghe?shop=' + (url === login ? 'login' : 'home'));
     } else if (url === localOrigin + '/web/materials.html' && isStage(win.webContents.getURL())) {
-      const child = new BrowserWindow({
-        width: 1380, height: 900, minWidth: 1050, minHeight: 680, autoHideMenuBar: true, webPreferences: sandbox,
-      });
-      child.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-      child.webContents.on('will-navigate', event => event.preventDefault());
-      child.loadURL(url);
+      void openWorkspace(reviewWindow ? '/web/materials.html' : '/#review');
     } else if (isStage(url)) {
       win.loadURL(url);
     } else if (allowed(url) && isStage(win.webContents.getURL())) {
@@ -858,11 +816,9 @@ async function createWindow() {
   });
   ipcMain.handle('guanghe-action', action);
   if (assist && process.argv.includes('--films')) {
-    await win.loadURL(localOrigin + '/#library');
     return openFilms();
   }
   if (assist && process.argv.includes('--shots')) {
-    await win.loadURL(localOrigin + '/#library');
     return openShots();
   }
   if (assist && process.argv.includes('--audit-background')) {
