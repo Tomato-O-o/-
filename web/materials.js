@@ -513,6 +513,7 @@ export function mountReview(root) {
   el('bind').onclick = () => decide('人工绑定');
   el('clear').onclick = () => decide('解除');
   el('import').onclick = () => el('files').click();
+  libraryIntake.indexControl(el('import').parentElement);
   el('continueUpload').onclick = () => run(sendPending);
   el('checkUpload').onclick = () => run(checkBatch);
   el('dismissUpload').onclick = () => {

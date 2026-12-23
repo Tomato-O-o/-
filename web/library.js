@@ -235,6 +235,7 @@ function createLibraryPage() {
     return asset.url + '#t=' + start.toFixed(4) + ',' + row.end;
   }
   toolbar.append(mode, search, upload, archive, add);
+  libraryIntake.indexControl(toolbar);
   function sceneMatch(row, query = find.value) {
     if (mode.value === 'scene' && !evidenceMatches(row, evidence.value, query, action)) {
       return false;

@@ -207,7 +207,62 @@ const libraryIntake = (() => {
     return details;
   }
 
-  return { pending, used, batches, upload, updateStatus, watch, references, similar };
+  function indexControl(parent) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = '读取后台进度…';
+    button.disabled = true;
+    parent.append(button);
+    let timer;
+    let turn = 0;
+    let paused;
+    async function update(action) {
+      const id = ++turn;
+      clearTimeout(timer);
+      if (action) {
+        button.disabled = true;
+      }
+      try {
+        const url = '/library/index/' + (action || 'status');
+        const response = await fetch(url, {
+          method: action ? 'POST' : 'GET', cache: 'no-store',
+          headers: { 'X-Local-Edit': '1' }, body: action ? '{}' : undefined,
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok) {
+          throw new Error('读取进度失败');
+        }
+        const data = await response.json();
+        if (turn !== id) {
+          return;
+        }
+        paused = data.paused;
+        button.textContent = (paused ? '继续后台识别' : '暂停后台识别') + ' · ' + data.pending;
+        button.title = data.reason || '只控制导入后的识别，当前一条完成后生效，不会删除原片。';
+        if (data.reason && !paused && !data.running) {
+          button.textContent += ' · ' + data.reason;
+        }
+      } catch {
+        if (turn === id) {
+          paused = undefined;
+          button.textContent = '重新核对后台状态';
+        }
+      } finally {
+        if (turn === id) {
+          button.disabled = false;
+          timer = setTimeout(() => {
+            if (button.isConnected) {
+              void update();
+            }
+          }, 5000);
+        }
+      }
+    }
+    button.onclick = () => update(paused === undefined ? undefined : paused ? 'resume' : 'pause');
+    void update();
+  }
+
+  return { indexControl, pending, used, batches, upload, updateStatus, watch, references, similar };
 })();
 
 if (typeof module === 'object') {

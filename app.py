@@ -54,21 +54,26 @@ FILM = ROOT/'奶龙的一生-星星灯.mp4'
 @asynccontextmanager
 async def lifespan(application):
     stock = None
-    if getattr(application.state, 'stock_enabled', False):
+    background = getattr(application.state, 'stock_enabled', False)
+
+    def foreground_busy():
+        return (analysis_lock.locked() or audio_lock.locked() or
+                any(job.get('state') in ('uploading', 'running') for job in list(jobs.values())))
+
+    if background:
         import stock_worker
-        def foreground_busy():
-            return (analysis_lock.locked() or audio_lock.locked() or
-                    any(job.get('state') in ('uploading', 'running') for job in list(jobs.values())))
         stock = stock_worker.Worker(foreground_busy)
         film_library.state.stock = stock
         stock.thread.start()
+
     def on_indexed(row):
-        try:
-            return material_match.on_intake(row, reuse=True)
-        finally:
-            if stock:
-                stock.notify()
-    worker=autoindex.Worker(on_indexed=on_indexed)
+        if stock:
+            stock.notify()
+            return '按选品实时匹配'
+        return material_match.on_intake(row, reuse=True)
+
+    worker=autoindex.Worker(on_indexed=on_indexed, background=background, busy=foreground_busy)
+    application.state.intake_lock = asyncio.Lock()
     application.state.indexer=worker
     try:
         if PORT == 18730:
@@ -491,6 +496,35 @@ def media_references():
 
 @app.post('/library')
 async def add_to_library(request: Request):
+    worker = getattr(app.state, 'indexer', None)
+    if not worker:
+        return await import_uploads(request)
+    if app.state.intake_lock.locked():
+        raise HTTPException(409,'另一批素材正在入库，请等待完成后再导入')
+    async with app.state.intake_lock:
+        worker.imports += 1
+        try:
+            return await import_uploads(request)
+        finally:
+            if worker.background:
+                worker.next_start = max(worker.next_start, monotonic() + 6)
+            worker.imports -= 1
+
+
+@app.get('/library/index/status')
+def intake_status():
+    return app.state.indexer.control()
+
+
+@app.post('/library/index/{action}')
+def intake_control(action: Literal['pause','resume']):
+    try:
+        return app.state.indexer.control(action)
+    except OSError:
+        raise HTTPException(503, '无法保存后台识别设置，请检查素材盘')
+
+
+async def import_uploads(request):
     added,errors,duplicates=[],[],[]
     with tempfile.TemporaryDirectory(prefix='.import-',dir=ROOT) as work:
         async with request.form(max_files=24,max_fields=0) as form:
@@ -509,6 +543,8 @@ async def add_to_library(request: Request):
                         raise ValueError('素材库仅支持 MP4、MOV、M4V、WebM 视频')
                     if not file.size:
                         raise ValueError('空文件或格式不支持')
+                    if shutil.disk_usage(library.BASE).free < 2*1024**3 + file.size*2:
+                        raise ValueError('素材盘空间不足，请先释放空间并预留 2 GB')
                     path=Path(work)/f'input{i}{ext}'
                     with path.open('wb') as output:
                         await run_in_threadpool(shutil.copyfileobj,file.file,output)
@@ -516,8 +552,8 @@ async def add_to_library(request: Request):
                     if not created:
                         duplicates.append(name)
                     await run_in_threadpool(enqueue_media,item)
-                    result = library.public(library.entry(item['id'],True))
-                    result['materialMatch'] = await run_in_threadpool(material_match.on_intake, item, reuse=True)
+                    result = await run_in_threadpool(library.public, item)
+                    result['materialMatch'] = '按选品实时匹配'
                     added.append(result)
                 except ValueError as exc:
                     errors.append(f'{name} · {exc}')

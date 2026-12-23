@@ -61,6 +61,70 @@ class IntakeTests(unittest.TestCase):
         self.photo=fixture_media.photo()
         self.headers={'X-Local-Edit':'1'}
 
+    def test_pause_import_restart_and_control_scope(self):
+        with patch('material_match.on_intake') as match, self.client() as client:
+            self.assertEqual(client.post('/library/index/pause').status_code,403)
+            self.assertEqual(client.post('/library/index/bad',headers=self.headers).status_code,422)
+            self.assertTrue(client.post('/library/index/pause',headers=self.headers).json()['paused'])
+            result=self.upload(client,('a.mp4',self.video),('b.mp4',self.video))
+            key=result['added'][0]['id']
+            self.assertEqual(result['duplicates'],['b.mp4'])
+            self.assertEqual(client.get('/library/index/status').json()['pending'],1)
+            self.assertEqual(library.source(key).read_bytes(),self.video)
+            match.assert_not_called()
+        self.assertNotIn(self.base/key,autoindex.ACTIVE)
+        with patch('autoindex.analyze',return_value=({},np.eye(4,512))) as model, self.client() as client:
+            self.assertTrue(client.get('/library/index/status').json()['paused'])
+            model.assert_not_called()
+            self.assertFalse(client.post('/library/index/resume',headers=self.headers).json()['paused'])
+        model.assert_called_once()
+        self.assertEqual(library.entry(key)['indexState'],'ready')
+
+    def test_pressure_does_not_consume_queue_or_change_media(self):
+        worker=autoindex.Worker(background=True, busy=lambda: True)
+        worker.next_start=0
+        self.assertIn('前台', worker.hold(self.base))
+        worker.busy=lambda: False
+        with patch('index_runner.pressure',return_value='等待内存'), patch('index_runner.run') as run:
+            self.assertEqual(worker.hold(self.base),'等待内存')
+            self.assertTrue(worker.enqueue(self.base))
+            worker.close()
+            run.assert_not_called()
+        self.assertNotIn(self.base,autoindex.ACTIVE)
+        with self.client() as client, patch('app.shutil.disk_usage') as usage:
+            usage.return_value.free=0
+            result=self.upload(client,('a.mp4',self.video))
+            self.assertIn('空间不足',result['errors'][0])
+            self.assertFalse(result['added'])
+
+    def test_interrupted_after_basic_index_requeues_once(self):
+        folder=self.base/'work'
+        folder.mkdir()
+        np.savez(folder/autoindex.VERSION,metadata='{}',features=np.eye(4,512))
+        marker=folder/'.index-incomplete'
+        marker.touch()
+        worker=autoindex.Worker(background=True)
+        worker.next_start=0
+        with patch('index_runner.pressure',return_value=''), patch('index_runner.run',return_value=True) as run:
+            self.assertTrue(worker.enqueue(folder))
+            worker.executor.shutdown(wait=True)
+        run.assert_called_once()
+        self.assertFalse(marker.exists())
+        self.assertEqual(autoindex.status(folder)['indexState'],'ready')
+        self.assertFalse(worker.enqueue(folder))
+
+    def test_background_timeout_pauses_and_records_failure(self):
+        import subprocess
+        worker=autoindex.Worker(background=True)
+        worker.next_start=0
+        with patch('index_runner.pressure',return_value=''), patch('index_runner.run',
+                side_effect=subprocess.TimeoutExpired('worker',600)):
+            worker.enqueue(self.base)
+            worker.executor.shutdown(wait=True)
+        self.assertTrue(worker.control()['paused'])
+        self.assertEqual(autoindex.status(self.base)['indexState'],'failed')
+        self.assertNotIn(self.base,autoindex.ACTIVE)
+
     def test_import_authorization_is_scoped_to_active_videos_in_this_library(self):
         row = dict(id='f'*64, video=True, archived=False, tags='')
         self.assertFalse(library.licensed(row))

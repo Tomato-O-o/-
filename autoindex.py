@@ -4,6 +4,8 @@ import logging
 import os
 import re
 import tempfile
+import subprocess
+import index_runner
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -44,10 +46,12 @@ def status(folder):
         state=ACTIVE.get(folder)
     if state:
         return dict(meta,indexState=state)
-    if features is not None:
-        return dict(meta,indexState='ready')
+    if (folder/'.index-incomplete').exists():
+        return {'indexState':'queued'}
     if (folder/FAILURE).exists():
         return dict(indexState='failed',indexError='原件已保存，自动识别失败，请检查本机模型和磁盘后重试。')
+    if features is not None:
+        return dict(meta,indexState='ready')
     return {'indexState':'queued'}
 
 
@@ -196,21 +200,86 @@ def build(folder):
 
 
 class Worker:
-    def __init__(self, on_indexed=None):
+    def __init__(self, on_indexed=None, *, background=False, busy=lambda: False):
+        import library
+        self.background = background
+        self.busy = busy
+        self.stop = threading.Event()
+        self.pause_file = library.BASE / '.pause-import-index'
+        self.reason = ''
+        self.next_start = time.monotonic() + 12 if background else 0
+        self.imports = 0
         self.executor=ThreadPoolExecutor(max_workers=1,thread_name_prefix='library-index')
         self.on_indexed = on_indexed
         self.resume_pending = False
 
+    def control(self, action=None):
+        with LOCK:
+            if action == 'pause':
+                self.pause_file.touch(exist_ok=True)
+            elif action == 'resume':
+                self.pause_file.unlink(missing_ok=True)
+                self.reason = ''
+            paused = self.pause_file.exists()
+            running = 'processing' in ACTIVE.values()
+            reason = self.reason if ACTIVE else ''
+            if paused:
+                reason = '当前素材完成后暂停' if running else '后台识别已暂停'
+                if self.reason.startswith('上次识别中断'):
+                    reason = self.reason
+            return dict(paused=paused, pending=len(ACTIVE), running=running, reason=reason)
+
+    def hold(self, folder):
+        if self.pause_file.exists():
+            return '后台识别已暂停'
+        if self.background:
+            if self.imports or time.monotonic() < self.next_start:
+                return '等待入库或启动完成'
+            if self.busy():
+                return '优先处理前台剪辑'
+            return index_runner.pressure(folder.parent)
+        return ''
+
     def process(self, folder):
-        build(folder)
-        if self.on_indexed:
-            state = self.on_indexed({'id': folder.name})
-            if state.startswith('匹配异常'):
-                logging.warning('素材商品匹配待重试 %s', folder.name[:8])
+        marker = folder / '.index-incomplete'
+        try:
+            while not self.stop.is_set():
+                self.reason = self.hold(folder)
+                if not self.reason:
+                    with LOCK:
+                        if not self.pause_file.exists() and not self.stop.is_set():
+                            ACTIVE[folder] = 'processing'
+                            break
+                self.stop.wait(1)
+            if self.stop.is_set():
+                return
+            if self.background:
+                marker.touch()
+                if not index_runner.run(folder, self.stop):
+                    return
+                marker.unlink(missing_ok=True)
+                self.next_start = max(self.next_start, time.monotonic() + 3)
+            else:
+                build(folder)
+            if self.on_indexed:
+                self.on_indexed({'id': folder.name})
+        except (OSError, subprocess.SubprocessError) as exc:
+            logging.warning('后台识别中断 %s (%s)', folder.name[:8], type(exc).__name__)
+            try:
+                (folder/FAILURE).write_text(json.dumps({'error':type(exc).__name__}),encoding='utf8')
+                marker.unlink(missing_ok=True)
+            except OSError:
+                logging.warning('无法记录索引中断 %s', folder.name[:8])
+            if self.background:
+                self.control('pause')
+                self.reason = '上次识别中断，请检查资源后继续'
+        finally:
+            with LOCK:
+                ACTIVE.pop(folder, None)
 
     def enqueue(self,folder):
         with LOCK:
-            if folder in ACTIVE or cached(folder)[1] is not None:
+            if folder in ACTIVE or (cached(folder)[1] is not None and not (folder/'.index-incomplete').exists() and not (folder/FAILURE).exists()):
                 return False
             ACTIVE[folder]='queued'
         def clear_cancelled(future):
@@ -241,6 +310,8 @@ class Worker:
 
     def close(self):
         # Pending work is derived from committed library entries by resume().
-        # Let the active write finish, without draining a long queue during an upgrade.
-        self.executor.shutdown(wait=True, cancel_futures=self.resume_pending)
+        # A stopped background process leaves a marker even if the first stage finished.
+        if self.background or self.resume_pending or self.pause_file.exists():
+            self.stop.set()
+        self.executor.shutdown(wait=True, cancel_futures=self.stop.is_set())
 
