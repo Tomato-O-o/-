@@ -89,6 +89,78 @@ class QueueTests(unittest.TestCase):
         with self.assertRaises(HTTPException):
             q.play("店", job["id"])
 
+    def test_encoder_cancel_and_deadline_reap_child(self):
+        import subprocess
+        import sys
+        import engine
+        cmd = [sys.executable, "-c", "import time;time.sleep(10)"]
+        spawned = []
+        create = subprocess.Popen
+        def launch(*args, **kwargs):
+            child = create(*args, **kwargs)
+            spawned.append(child)
+            return child
+        with patch.object(subprocess, "Popen", side_effect=launch):
+            calls = iter([False, False, True])
+            with self.assertRaises(InterruptedError):
+                engine.run_encoder(cmd, lambda: next(calls))
+            with self.assertRaises(subprocess.TimeoutExpired):
+                engine.run_encoder(cmd, lambda: False, timeout=.05)
+        self.assertEqual(len(spawned), 2)
+        self.assertTrue(all(p.poll() is not None for p in spawned))
+
+    def test_timeout_has_recovery_step_and_is_not_replayed(self):
+        import subprocess
+        q.refresh("店", sources(2))
+        q.control("店", 0, "start", True)
+        job = q.claim("店")
+        with patch.object(q.planner, "authorized", return_value=(None, [])), \
+                patch.object(q.planner, "plan", return_value=[{"shot": []}]), \
+                patch.object(q, "verify", return_value=(Path("clip"), 30)), \
+                patch.object(q.local_proof, "render", side_effect=subprocess.TimeoutExpired("private", 1)):
+            q.run(job)
+        row = next(r for r in q.status("店")["rows"] if r["id"] == job["id"])
+        self.assertEqual(row["stage"], "失败")
+        self.assertIn("超时", row["reason"])
+        self.assertIn("缩短", row["reason"])
+        self.assertNotIn("Timeout", row["reason"])
+        self.assertNotEqual(q.claim("店")["id"], job["id"])
+        self.assertFalse(list(q.HOME.glob("tmp*")))
+
+    def test_linked_path_preserves_chinese_and_rejects_escape(self):
+        import engine
+        import library
+        import video_index
+        root = q.HOME / "视频"
+        relative = Path(*(["多层目录 含空格"] * 30)) / "文件 名.mp4"
+        path = root / relative
+        disk = engine.media_path(path)
+        disk.parent.mkdir(parents=True)
+        self.addCleanup(self.remove_deep_file, disk, engine.media_path(root, extended=True))
+        disk.write_bytes(b"test")
+        info = dict(relative=relative.as_posix(), bytes=4, modified=disk.stat().st_mtime_ns)
+        with patch.object(library, "POOL", root), patch.object(video_index, "POOL", root), \
+                patch.object(video_index, "CACHE", q.HOME / "cache"), \
+                patch.object(video_index, "sample_video", return_value=({}, [])):
+            self.assertEqual(video_index.sample(path)[2]["relative"], relative.as_posix())
+            self.assertEqual(library._linked_path(info).read_bytes(), b"test")
+            for invalid in ("../outside.mp4", str(path)):
+                with self.assertRaises(ValueError):
+                    library._linked_path(dict(info, relative=invalid))
+            disk.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                library._linked_path(info)
+
+    @staticmethod
+    def remove_deep_file(path, root):
+        if not path.is_relative_to(root):
+            raise ValueError("测试目录不匹配")
+        path.unlink(missing_ok=True)
+        for parent in path.parents:
+            if parent == root:
+                break
+            parent.rmdir()
+
     def test_pause_and_resume(self):
         q.refresh("店", sources())
         q.control("店", 0, "a", True)

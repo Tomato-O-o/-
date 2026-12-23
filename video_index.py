@@ -8,29 +8,32 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
 import os
-from engine import ROOT,cv2,np,Image,VIDEOS
+from engine import ROOT,cv2,np,Image,VIDEOS,media_path
 import library,matching
 
 CACHE=library.BASE/'index'
 POOL=ROOT/'视频素材库'
 
 def sample(path):
+    path=media_path(path,extended=True)
+    relative=path.relative_to(media_path(POOL,extended=True).resolve()).as_posix()
     stat=path.stat()
     with path.open('rb') as f:
         key=hashlib.file_digest(f,'sha256').hexdigest()
     cached=CACHE/key/'info.json'
     if cached.is_file():
         previous=json.loads(cached.read_text('utf8'))
-        previous.update(name=path.name,relative=path.relative_to(POOL).as_posix(),modified=stat.st_mtime_ns)
+        previous.update(name=path.name,relative=relative,modified=stat.st_mtime_ns)
         return path,key,previous,None
     meta,images=sample_video(path)
     meta.update(id=key,name=path.name,extension=path.suffix.lower(),bytes=stat.st_size,
                 modified=stat.st_mtime_ns,video=True,archived=False,revision=1,tags='',
-                linked=True,relative=path.relative_to(POOL).as_posix())
+                linked=True,relative=relative)
     return path,key,meta,images
 
 
 def sample_video(path):
+    path=media_path(path)
     stat=path.stat()
     cap=cv2.VideoCapture(str(path),cv2.CAP_FFMPEG,[cv2.CAP_PROP_N_THREADS,1])
     try:
@@ -62,8 +65,8 @@ def sample_video(path):
         cap.release()
 
 def build(folder):
-    folder=folder.resolve(strict=True)
-    if not folder.is_relative_to(POOL.resolve()) or not folder.is_dir():
+    folder=media_path(folder,extended=True).resolve(strict=True)
+    if not folder.is_relative_to(media_path(POOL,extended=True).resolve()) or not folder.is_dir():
         raise ValueError('仅扫描项目视频素材库子目录')
     CACHE.mkdir(exist_ok=True)
     paths=[p for p in sorted(folder.rglob('*')) if p.suffix.lower() in VIDEOS and p.is_file()

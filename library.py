@@ -13,7 +13,7 @@ from functools import lru_cache
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
 
-from engine import ROOT, VIDEOS
+from engine import ROOT, VIDEOS, media_path
 import autoindex
 import astra_review
 import intent
@@ -162,9 +162,14 @@ def indexed():
                        product_evidence.stamp(BASE),audit.stat().st_mtime_ns if audit.is_file() else 0))
 
 def _linked_path(info):
-    root=POOL.resolve()
+    root=media_path(POOL).resolve()
     try:
-        path=(root/info['relative']).resolve(strict=True)
+        relative=Path(info['relative'])
+        if relative.anchor or '..' in relative.parts:
+            raise ValueError('素材路径无效，请重新扫描目录')
+        if media_path(root/relative) != root/relative:
+            root=media_path(root,extended=True)
+        path=(root/relative).resolve(strict=True)
         stat=path.stat()
         if (not path.is_relative_to(root) or path.suffix.lower() not in VIDEOS
                 or stat.st_size!=info['bytes'] or stat.st_mtime_ns!=info['modified']):

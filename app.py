@@ -1112,6 +1112,8 @@ def run(key,edit,inputs,tmp,sources=None,workflow=None,assets=None):
             timing['workflowSaved']=True
         jobs[key] = {'state':'ready','file':name, 'percent':100,'message':'成片已保存',
                      'timing':timing}
+    except (subprocess.TimeoutExpired, TimeoutError):
+        jobs[key] = {'state':'failed','message':'剪辑超时，请缩短原片或降低分辨率后重试。','timeline':timeline}
     except ValueError as exc:
         jobs[key] = {'state':'failed','message':str(exc),'timeline':timeline}
     except Exception:
@@ -1231,7 +1233,9 @@ def plan_and_render(key,brief,inputs,tmp,form,slots,item_id):
         validate_plan(edit,trace)
     except Exception as exc:
         message='素材分析失败，请核对原片和本机模型'
-        if isinstance(exc,ValueError) and not isinstance(exc,ValidationError):
+        if isinstance(exc,(subprocess.TimeoutExpired,TimeoutError)):
+            message='分析超时，请减少原片数量或缩短原片后重试。'
+        elif isinstance(exc,ValueError) and not isinstance(exc,ValidationError):
             message=str(exc)[:150]
         else:
             logging.exception('Assistant planning failed')

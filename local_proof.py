@@ -130,10 +130,11 @@ def prepare(item, shots, note, *, story=None):
         return data
 
 
-def render(sources, shots, tmp, seconds):
+def render(sources, shots, tmp, seconds, *, cancel=None):
     args, graph = [], []
     dimensions = {}
     for i, (key, offset, duration, top, bottom, text) in enumerate(shots):
+        engine.check_cancel(cancel)
         if not (
             0 <= top < bottom <= 1
             and bottom - top >= 0.55
@@ -144,7 +145,7 @@ def render(sources, shots, tmp, seconds):
         ):
             raise ValueError("分镜时长、字幕或取景区域无效")
         if key not in dimensions:
-            dimensions[key] = engine.video_info(sources[key])
+            dimensions[key] = engine.video_info(sources[key], cancel=cancel)
         layout = engine.safe_picture(dimensions[key], (720,960), (0,top,1,bottom), 'contain')
         caption = tmp / f"{i}.png"
         engine.subtitle(
@@ -159,7 +160,7 @@ def render(sources, shots, tmp, seconds):
                 "-threads",
                 "2",
                 "-i",
-                sources[key],
+                engine.media_path(sources[key]),
                 "-i",
                 caption,
             ]
@@ -181,6 +182,7 @@ def render(sources, shots, tmp, seconds):
         "".join(f"[v{i}]" for i in range(len(shots)))
         + f"concat=n={len(shots)}:v=1:a=0,settb=1/30,setpts=N[out]"
     )
+    engine.check_cancel(cancel)
     music = tmp / "score.wav"
     score.generate(music, int(seconds), "轻快上新", 120, 328)
     movie = tmp / "proof.mp4"
@@ -215,12 +217,14 @@ def render(sources, shots, tmp, seconds):
         "-movflags",
         "+faststart",
         movie,
+        cancel=cancel,
     )
+    engine.check_cancel(cancel)
     cap = engine.cv2.VideoCapture(str(movie))
     try:
         if abs(
             cap.get(engine.cv2.CAP_PROP_FRAME_COUNT) - seconds * 30
-        ) > 2 or engine.video_info(movie)[:2] != (720, 960):
+        ) > 2 or engine.video_info(movie, cancel=cancel)[:2] != (720, 960):
             raise ValueError("输出时长或画幅与计划不符")
     finally:
         cap.release()

@@ -207,6 +207,9 @@ const assistCut = (() => {
       }
       if (progress.state === 'failed') {
         forget(task, storage);
+        if (/TimeoutExpired|TimeoutError/.test(progress.message)) {
+          throw new Error('本机剪辑超时，请先核对成片记录。如未生成，请缩短原片或降低分辨率后重试。');
+        }
         throw new Error(progress.message);
       }
       if (progress.state === 'ready') {

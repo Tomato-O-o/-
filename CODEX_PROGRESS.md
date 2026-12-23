@@ -19,7 +19,7 @@
 
 ## 3. 本次计划/已修改的文件与模块，以及是否影响其他联动逻辑
 
-第三阶段修改 stock_queue.py、local_proof.py、engine.py 的信号传递、进程轮询与临时目录清理，联查 stock_worker、app.py、web/assist-cut.js、桌面测试。video_index.py、library.py 和引擎统一长路径读法。覆盖运行中暂停/取消、恢复重领、超时隔离、前台失败消息、越界路径防护和 C37 真实解码。更新报告第 10 节。
+第三阶段已修改 stock_queue.py、local_proof.py、engine.py 的信号传递、进程轮询与临时目录清理，联查 stock_worker、app.py、web/assist-cut.js、desktop/assist-cut.test.cjs、test_stock.py。video_index.py、library.py 和引擎统一长路径读法。覆盖运行中暂停/取消、恢复重领、超时隔离、前台失败消息、越界路径防护和 C37 真实解码。更新报告第 10 节。
 
 ## 4. 明确没有修改或暂缓的部分（如有风险必须写出）
 
@@ -27,7 +27,7 @@
 
 ## 5. 自测结果（跑了什么命令、通过或报错了什么）
 
-只读查阅 Python 调用链、JavaScript 规约和 UI 错误出口。C37 普通路径失败，扩展路径可读，未修改锁片。前阶段 150/150，已知 test_categories 待第四阶段。
+C21 编码中暂停至回收 0.109 s，恢复同任务。真实编码超时已隔离，下一条可领，Rui 页面不再显示异常名。C37 269 字符扫描、关联、抽帧、FFmpeg 全片解码通过。Python 初次新增测试续行语法报错，修正后 116/116、追加 9/9，Node 9/9。首次超时驱动未触达注入点，另补真实编码期限。全部警告和限制详见报告第 10 节。
 
 ## 6. 下一步计划
 

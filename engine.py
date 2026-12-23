@@ -5,6 +5,7 @@ import logging
 import re
 import shutil
 import subprocess
+import time
 import sys
 import wave
 from pathlib import Path
@@ -39,16 +40,64 @@ DEMO = ['01-外观.mp4','02-提手.mp4','03-杯身.jpg','04-三色.jpg','05-全�
 DEMO_PROMPT = ('剪一条15秒竖屏随行杯视频，依次展示外观、提手、杯身、三色和全景。加女声和轻快配乐。\n'
                '“出门，带上这抹橙”“一拎就走”“五百毫升随行杯”“三种颜色，随心挑”“今天选哪一款？”')
 
-def ff(*args, probe=False):
+class RenderTimeout(ValueError):
+    """Local transcoding deadline expired, with the child already stopped."""
+
+
+def check_cancel(cancel):
+    if cancel and cancel():
+        raise InterruptedError('已停止本次渲染')
+
+
+def run_encoder(cmd, cancel, timeout=180):
+    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    if cancel is None:
+        return subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=timeout, creationflags=flags)
+    check_cancel(cancel)
+    deadline = time.monotonic() + timeout
+    with subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, creationflags=flags) as child:
+        try:
+            while True:
+                check_cancel(cancel)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(cmd, timeout)
+                try:
+                    out, err = child.communicate(timeout=min(.15, remaining))
+                except subprocess.TimeoutExpired:
+                    continue
+                check_cancel(cancel)
+                return subprocess.CompletedProcess(cmd, child.returncode, out, err)
+        finally:
+            if child.poll() is None:
+                child.kill()
+                child.communicate()
+
+
+def media_path(path, *, extended=False):
+    """Use Win32 extended syntax for local/UNC paths, keeping relative metadata portable."""
+    path = Path(path)
+    if os.name != 'nt' or str(path).startswith(('\\\\?\\', '\\\\.\\')):
+        return path
+    absolute = os.path.abspath(path)
+    if not extended and len(absolute) < 248:
+        return path
+    if absolute.startswith('\\\\'):
+        return Path('\\\\?\\UNC\\' + absolute[2:])
+    return Path('\\\\?\\' + absolute)
+
+
+def ff(*args, probe=False, cancel=None):
     if not FF:
         raise ValueError('缺少 FFmpeg，请先安装本机运行依赖')
     cmd = [FF, '-nostdin', '-y', '-hide_banner', '-loglevel', 'info' if probe else 'error',
            '-filter_complex_threads', '3', '-filter_threads', '3', *args]
     try:
-        p = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, timeout=180,
-                           creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        p = run_encoder(cmd, cancel)
     except subprocess.TimeoutExpired as exc:
-        raise ValueError('处理超时，请换用较短或较低分辨率的素材') from exc
+        raise RenderTimeout('本机处理超时，已停止。请缩短原片或降低分辨率后重试。') from exc
     if p.returncode:
         raise ValueError('视频解码或编码失败，请检查素材格式与磁盘空间')
     return p.stderr.decode(errors='replace') if probe else p.stdout
@@ -56,7 +105,7 @@ def ff(*args, probe=False):
 def source(path):
     # Limit demuxers as well as protocols. Local inputs may be mislabeled.
     return ['-protocol_whitelist','file','-format_whitelist','mov,matroska,webm',
-            '-threads','3','-i',path]
+            '-threads','3','-i',media_path(path)]
 
 def align_scene_cuts(cuts,samples):
     """Motion after a cut can push a merged detector event a few samples late."""
@@ -209,8 +258,8 @@ def clean_edges(path,start,end,length):
         return float(times[peak])+direction*.035
     return edge(start,1) if start>0 else start,edge(end,-1) if end<length else end
 
-def video_info(path):
-    info=ff(*source(path),'-map','0:v:0','-frames:v','1','-f','null','-',probe=True)
+def video_info(path, *, cancel=None):
+    info=ff(*source(path),'-map','0:v:0','-frames:v','1','-f','null','-',probe=True,cancel=cancel)
     video=next((line for line in info.splitlines() if 'Video:' in line and 'wrapped_avframe' not in line),'')
     dimensions=re.search(r'\b(\d{2,5})x(\d{2,5})\b',video)
     rate=re.search(r'([\d.]+) fps',video)

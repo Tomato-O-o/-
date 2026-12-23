@@ -132,3 +132,22 @@ test('one submission uses the returned job_id and never polls another task', asy
   await assert.rejects(run(), /任务编号不一致/);
   assert.equal(paths.length, 4);
 });
+
+test('a legacy timeout gives a recovery step without retrying the job', async t => {
+  let submits = 0;
+  t.mock.method(global, 'fetch', async (path, options) => {
+    if (path === '/assist/jobs') {
+      submits += 1;
+      return Response.json({ job_id: options.headers['X-Workflow-Id'] }, { status: 202 });
+    }
+    assert.ok(path.startsWith('/jobs/'));
+    return Response.json({ state: 'failed', message: '处理失败。TimeoutExpired' });
+  });
+  const run = cut(product, { exact: true, rows: [exact] }, () => {}, () => true, cache());
+  await assert.rejects(run, error => {
+    assert.match(error.message, /超时.*成片记录.*重试/);
+    assert.doesNotMatch(error.message, /Timeout/);
+    return true;
+  });
+  assert.equal(submits, 1);
+});

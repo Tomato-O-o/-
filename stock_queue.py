@@ -3,6 +3,7 @@
 import json
 import logging
 import os
+import subprocess
 import tempfile
 import time
 import uuid
@@ -10,6 +11,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+import engine
 import local_proof
 import material_match
 import related_preview
@@ -265,19 +267,24 @@ def run(job, cancel=lambda: False):
                 [s["shot"] for s in plan],
                 Path(tmp),
                 frames // 30,
+                cancel=cancel,
             )
+            engine.check_cancel(cancel)
             receipt.update(
                 sha=b.digest(output), elapsed=round(time.monotonic() - start, 2)
             )
             change(job, ACTIVE[2], "核对取段和全片解码", receipt)
+            engine.check_cancel(cancel)
             os.replace(output, HOME / (job["id"] + ".mp4"))
         finish(job, receipt)
     except InterruptedError:
         change(job, READY, "等待后台恢复")
-    except Exception as exc:
+    except (engine.RenderTimeout, subprocess.TimeoutExpired, TimeoutError):
+        change(job, "失败", "本机处理超时，任务已隔离。请检查原片长度和分辨率，缩短原片后重新入库。", receipt)
+    except Exception:
         logging.getLogger(__name__).exception("预生产任务失败 %s", job["id"][:8])
         change(
-            job, "失败", "来源、渲染或质检异常，已隔离。" + type(exc).__name__, receipt
+            job, "失败", "来源、渲染或质检异常，已隔离。请核对原片能否播放及剩余磁盘空间。", receipt
         )
 
 
@@ -342,6 +349,8 @@ def status(shop, item=None):
         ).fetchall()
     for row in jobs:
         info = {k: row[k] for k in ("term", "id", "stage", "reason")}
+        if "TimeoutExpired" in (info["reason"] or ""):
+            info["reason"] = "上次处理超时，请缩短原片或降低分辨率后重新入库。"
         if target and (row["term"] != target[1] or row["stage"] != DONE):
             continue
         if row["stage"] == DONE:
