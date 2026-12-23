@@ -792,13 +792,15 @@ def produce(edit,assets,files,tmp,trace,folder,progress,renderer):
             reasons=estimated['problems']
             attempts.append(description+' · 预检淘汰 · '+reasons[0])
             continue
+        # Resolve every source rectangle before counting or starting this candidate.
+        prepared=engine.plan_render(proposal,files)
         stage=tmp/f'take-{n}'
         stage.mkdir()
         movie=stage/'review.mp4'
         rendered+=1
         progress(4,f'{description} · 渲染第 {rendered} 条候选')
         try:
-            timing=renderer(proposal,files,stage,movie,progress)
+            timing=renderer(proposal,files,stage,movie,progress,prepared=prepared)
         except ValueError as exc:
             if accepted:
                 last_error=str(exc)

@@ -115,11 +115,12 @@ class AutoCutTest(unittest.TestCase):
                    inputs=[{},{}],goal='测试')
         flowtrace.runs[self.id]=(0,trace)
         url='/jobs/'+self.id
-        def render(e,files,folder,output,progress):
+        def render(e,files,folder,output,progress,*,prepared):
+            self.assertEqual(len(prepared[1]),len(e.shots))
             output.write_bytes(b'test')
             return dict(seconds=5,fps=30,cuts=[0,2.5,5],windows=[dict(inPoint=s.anchor-1.25,
                         outPoint=s.anchor+1.25,speed=1) for s in e.shots])
-        with patch('app.render',side_effect=render),patch('autocut.inspect_pixels'):
+        with patch('app.render',side_effect=render),patch('autocut.inspect_pixels'), patch('engine.video_info',return_value=(720,960,30)):
             result=self.client.post(url,data={'edit':edit.model_dump_json()},files=self.files).json()
         self.assertEqual(result['state'],'ready',result)
         self.assertEqual(self.client.post(url,data={'edit':'{}'}).json(),result)
@@ -207,6 +208,17 @@ class AutoCutTest(unittest.TestCase):
                           self.folder/'test.mp4',lambda *args:None)
         encode.assert_not_called()
 
+    def test_invalid_last_frame_stops_before_first_renderer_call(self):
+        edit=Edit(placement='feed',shots=[Shot(source=k,text='') for k in range(2)])
+        files=[self.folder/f'{k}.mp4' for k in range(2)]
+        with patch('engine.video_info',side_effect=[(720,960,30),(1,1,30)]), \
+                patch('autocut.candidates',return_value=[(edit,[])]), \
+                patch('autocut.assessment',return_value={'problems':[]}), \
+                patch('engine.render') as renderer, self.assertRaisesRegex(ValueError,'取景区域'):
+            autocut.produce(edit,[],files,self.folder,{},self.folder,lambda *a:None,renderer)
+        renderer.assert_not_called()
+        self.assertFalse((self.folder/'take-1').exists())
+
     def test_preflight_honours_explicit_contain_and_never_enlarges_past_limit(self):
         for size in engine.SIZES.values():
             for w,h in [(698,930),(1080,1920),(480,854),(3840,2160),(1280,1280)]:
@@ -232,7 +244,8 @@ class AutoCutTest(unittest.TestCase):
                         if i==0:
                             rows[0].update(defect)
                         yield edit,rows
-                def fake(proposal,files,stage,movie,update):
+                def fake(proposal,files,stage,movie,update,*,prepared):
+                    self.assertTrue(all(p["protected"] for p in prepared[1]))
                     movie.write_bytes(b'mock')
                     return dict(seconds=4,fps=30,cuts=[0,2,4],windows=[{},{}])
                 def inspect(movie,rows,shots,trace,edit,report):
@@ -240,8 +253,8 @@ class AutoCutTest(unittest.TestCase):
                         report['problems'].append('需要换镜')
                 with tempfile.TemporaryDirectory() as tmp, patch('autocut.candidates',versions), \
                         patch('autocut.inspect_pixels') as pixels, patch('editorial.review',side_effect=inspect) as review, \
-                        patch('reel_guard.audit') as audit:
-                    takes,batch=autocut.produce(edit,[],[],Path(tmp),trace,Path(tmp),lambda *a:None,fake)
+                        patch('reel_guard.audit') as audit, patch('engine.video_info',return_value=(480,480,30)):
+                    takes,batch=autocut.produce(edit,[],[Path('a.mp4'),Path('b.mp4')],Path(tmp),trace,Path(tmp),lambda *a:None,fake)
                 self.assertEqual((batch['rendered'],batch['accepted'],len(takes)),(expected,0,1))
                 self.assertEqual((pixels.call_count,review.call_count,audit.call_count),(expected,)*3)
                 self.assertIn('试剪',takes[0][2]['inspection']['problems'][0])

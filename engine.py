@@ -615,8 +615,7 @@ def review_movie(path,shots,times,animated=False):
         message='AI 合成演示 · '+message
     return message+'，'.join(warnings)
 
-def render(edit, files, tmp, output, update):
-    count = len(edit.shots)
+def plan_render(edit, files):
     if any(s.source >= len(files) for s in edit.shots):
         raise ValueError('请检查素材与分镜的对应关系')
     profiles={}
@@ -624,7 +623,12 @@ def render(edit, files, tmp, output, update):
         for i in {s.source for s in edit.shots if not s.generated}:
             if files[i].suffix.lower() in VIDEOS:
                 profiles[i]=video_info(files[i])
-    layouts=preflight(edit, profiles)
+    return profiles, preflight(edit, profiles)
+
+
+def render(edit, files, tmp, output, update, *, prepared=None):
+    count = len(edit.shots)
+    profiles, layouts = plan_render(edit, files) if prepared is None else prepared
     if profiles:
         protected=sum(bool(p and p['protected']) for p in layouts)
         update(5,f'构图预检 · {protected} 镜保留完整取景区域')
