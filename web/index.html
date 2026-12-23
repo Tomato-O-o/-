@@ -18,8 +18,9 @@
 <link rel="stylesheet" href="/web/compare.css?v=3">
 <script defer src="/web/originals.js?v=2"></script>
 <script defer src="/web/compare.js?v=3"></script>
-<link rel="stylesheet" href="/web/records.css?v=5">
-<script defer src="/web/records.js?v=11"></script>
+<link rel="stylesheet" href="/web/records.css?v=6">
+<script defer src="/web/record-process.js?v=1"></script>
+<script defer src="/web/records.js?v=12"></script>
 <script defer src="/web/material-upload.js"></script>
 <script defer src="/web/ledger.js"></script>
 <link rel="stylesheet" href="/web/navigation.css">
@@ -302,11 +303,22 @@
     <div class="recordsViewer">
       <div class="recordsTitle">
         <button id="recordsBack" class="text">← 列表</button>
-        <h2 id="recordsName">成片预览</h2><span id="recordsStatus" class="statusBadge" hidden></span>
+        <h2 id="recordsName">成片预览</h2>
+        <div id="recordSteps" role="group" aria-label="成片制作过程" hidden></div>
+        <span id="recordsStatus" class="statusBadge" hidden></span>
       </div>
-      <div class="recordsStage">
-        <video id="recordsPlayer" aria-label="播放选中成片" playsinline controls preload="metadata" hidden></video>
-        <div id="recordsMessage" role="status">正在读取成片…</div>
+      <div class="recordPlayback">
+        <div class="recordsStage">
+          <video id="recordsPlayer" aria-label="播放选中成片" playsinline controls preload="metadata" hidden></video>
+          <div id="recordsMessage" role="status">正在读取成片…</div>
+        </div>
+        <aside id="recordStepDetail" aria-labelledby="recordStepName" hidden>
+          <div class="stepHead">
+            <h3 id="recordStepName"></h3>
+            <button id="closeRecordStep" type="button" aria-label="收起制作步骤" title="收起制作步骤"><i data-icon="x"></i></button>
+          </div>
+          <div id="recordStepBody" tabindex="0"></div>
+        </aside>
       </div>
       <div id="recordsWarning" hidden></div>
       <div class="recordsActions">

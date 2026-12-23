@@ -1909,3 +1909,26 @@ scene_mix.py 删除整品关键词表、场景和搭配短路。related_preview.
 5. `剪序.exe --films` 打开正式桌面，主窗口为成片库。`python -B observe.py start` 核对服务版本和进程归属、前端响应 10/10 与源码相同。本次正式启动首次就绪 3334 ms，为两项启动观测的较慢值。`python -B verify.py compare` 在机程序 215/215 与新快照一致，原件 2099/2099 一致。`observe.py monitor` 观察状态变化，`GET /library/uploads` 逐项比对原队列，`index-audit.py running` 与 `index-audit.py confirmed` 复查真实索引。
 6. 本次安装验证无意外失败或跳过，隔离故障注入的退出 47 符合预期。Git 换行提示为 LF 转 CRLF。全量用例沿用同一程序基线的 §25，本次未重复运行。Node 93/93，Python 459 项中干净副本 456 过、3 跳，隔离补跑 3/3 过。既有依赖弃用、模拟错误、无 moov 媒体提示、夹具和等待修正见该节。26 项锁池沿用 §22 的 14 通过、10 部分、2 不通过。A-01 漏 C11、G-04 历史 36 处、字幕密度 19/42 和并发检索旧超标仍保留。
 7. 仅回写两份报告。未改 main、codex/jianxu-p1、上游补图八文件、字幕密度、G-04、STAGE_REVIEW.md 或业务源码，无单品或单片特调，未做线上真实光合 E2E，未对外发布程序，P1 验收状态不变。
+
+## 27. 成片制作过程（2026-12-23，开工 e2d0ae4）
+
+### 1. 问题
+成片列表只展示概要。选材、分镜与实际剪辑存在区别，且旧片并非都保留制作记录。
+
+### 2. 如何解决
+修改 web/index.html、web/records.js、web/records.css，新增 web/record-process.js。只读现有成片清单和所选成片的工作流。七步在标题区内展示，单步就地展开。区分实际用镜与计划、缺少配音信息与无配音、本机初检与平台回执。取消旧请求并校验当前选择，失败提供重试，动态内容用纯文本。与详情区共用播放器、时间与高亮，保留原完整生成过程。
+
+### 3. 解决之后会如何
+原来标题旁只有结果标签。现在每条记录有 7 个步骤，75 条共检查 525 个步骤，36 条有规划及导出信息，另 9 条有逐镜来源而无工作流，30 条无逐镜信息。347 个实际用镜，单片最多 11 镜。检查前后使用同一批记录，30 份初检报告中 4 份通过，26 份仅供预览。仅展示，不改决策。未重测 329 品空结果、自动试剪、待审、留出集分层误配、检索耗时与 RSS。
+
+### 4. 不解决会怎么样
+切换成片时可能错看上一条记录，缺信息可能误当成制作或审核完成。旧片按实际留存展示，缺素材编号时按来源、类型、文件名归组。时间点来自原记录，未做逐帧内容真实性复核。未替换在机程序。离线预览使用 5 张成片截图，仅作查看，不播放视频。
+
+### 5. 交付标准与结果
+本机证据位于验收目录「剪序制作过程-421cd87」。仅提交源码、测试及脱敏报告。
+
+1. 对 web/records.js、web/record-process.js、test_records.cjs 执行 node --check 均过。node --test --test-reporter=tap 配合 git ls-files 枚举全部测试，99/99 通过，1094.559 ms。新增 6 项。无失败、跳过、取消、待办及 Node 警告。git diff --check 通过，Git 提示 LF 转 CRLF。
+2. python -B clean-nav.py full-1 用独立源码及干净环境运行 pip check、ASGI 导入和 python -B -X utf8 -m unittest discover -s . -p 'test_*.py' -v。459 项，456 过、3 跳，30.014 s。用 J23iso2.py 隔离补跑 test_desktop_shots.DesktopShots.test_desktop_search、test_autoindex.IntakeTests.test_live_retry_and_recognition、test_editor.Checks.test_local_model_and_clip_boundaries，3/3 通过，15.316 s。Starlette 对 httpx 的弃用提示，模拟 Astra 408、限流或额度不足、超时、后台识别超时、索引失败、原声识别失败、成片文字复核失败、搭配试剪被拦截的 ERROR 及 5 条无 moov 媒体诊断。补跑有依赖弃用和模拟索引失败。
+3. python -B qa-process.py 隔离 Chromium 只读核对本机历史，验证七步切换、键盘和焦点、单选一次请求、迟到响应、模拟 503 后重试、文本转义、空筛选、刷新、全量状态和逐镜条数。首轮 661 至 885 px 同开两处详情时播放器区最低仅 60.61 px，断言失败。补最小高度及纵向滚动后，320 至 1920 px 共 25 种宽度各测两种详情状态，最低 177.61 px，页面、标题、步骤、详情及内容最大横向溢出 0 px。页面错误、遗漏路由、实际写请求均 0。
+4. python -B view.py 和 preview.py 在隔离页面读取本机选中影片，5 镜真实定位和两处同步高亮全部正确，保持单窗与同一视频。另测离线预览七步和五个画面切换。python -B stage-probe.py --retry-test 隔离 Electron 使用当前源文件和在机版本标识，模拟首次退出 47，二次启动累计 3780 ms 就绪。成片库、镜头检索、单窗、更新检查通过，隔离服务已关。未制作新安装包。
+5. 26 项锁池未重跑，沿用 §22 的 14 通过、10 部分、2 不通过。A-01 漏 C11、G-04 历史 36 处、字幕密度 19/42 和并发检索旧超标保留。未改 main、codex/jianxu-p1、上游补图八文件、字幕密度、G-04 或 STAGE_REVIEW.md。无单品或单片特调，未做线上真实光合 E2E，P1 状态不变。

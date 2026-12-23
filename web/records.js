@@ -107,6 +107,7 @@ const recordPage = (() => {
   }
   function hide() {
     if (visible()) {
+      recordProcess.clear();
       remember();
       $('recordsPlayer').pause();
       observer.disconnect();
@@ -118,6 +119,7 @@ const recordPage = (() => {
     document.title = '剪序 · 光合短视频';
   }
   function loading() {
+    recordProcess.clear();
     $('reviewStats').disabled = true;
     if (!waiting && $('recordsRows').children.length) {
       remember();
@@ -216,6 +218,7 @@ const recordPage = (() => {
     return row;
   }
   function clearDetail(message) {
+    recordProcess.clear();
     const player = $('recordsPlayer');
     player.onloadedmetadata = null;
     player.onerror = null;
@@ -226,6 +229,7 @@ const recordPage = (() => {
       $(id).hidden = true;
     }
     $('recordsName').textContent = '成片预览';
+    $('recordsName').removeAttribute('title');
     $('recordsFormat').textContent = '';
     $('recordsCount').textContent = '';
     $('mixVersions').hidden = true;
@@ -291,6 +295,7 @@ const recordPage = (() => {
       return;
     }
     lastShot = i;
+    recordProcess.follow(i);
     const rail = $('recordsShots');
     const row = rail.children[i];
     rail.querySelector('[aria-current]')?.removeAttribute('aria-current');
@@ -344,6 +349,7 @@ const recordPage = (() => {
     }
     chosen = entry;
     $('recordsName').textContent = item ? title(item) : sample.goal;
+    $('recordsName').title = $('recordsName').textContent;
     $('recordsRun').hidden = !sample;
     if (sample) {
       $('recordsRun').textContent = item ? '重新生成' : '生成示范';
@@ -383,6 +389,10 @@ const recordPage = (() => {
     $('recordsCount').textContent = list.length ? list.length + ' 镜' : '';
     sourceCompare.summary($('recordsUsage'), item, player);
     lastShot = -1;
+    const seek = index => {
+      player.currentTime = list[index].start + .02;
+      player.play().catch(() => notify('请在播放器中继续播放。'));
+    };
     const shotRows = list.map((shot, i) => {
       const row = create('button', 'recordShot');
       const text = create('span');
@@ -393,13 +403,11 @@ const recordPage = (() => {
               (shot.picture.protected ? ' · 已减少放大' : '')) : '', shot.licensed ? '授权已登记' : ''].filter(Boolean).join(' · ')));
       row.append(create('span', 'shotOrder', String(i + 1).padStart(2, '0')), text,
         create('small', 'shotTime', shot.start + '–' + shot.end + 's'));
-      row.onclick = () => {
-        player.currentTime = shot.start + .02;
-        player.play().catch(() => notify('请在播放器中继续播放。'));
-      };
+      row.onclick = () => seek(i);
       return row;
     });
     $('recordsShots').replaceChildren(...shotRows);
+    recordProcess.show(item, seek);
     if (!list.length) {
       $('recordsShots').append(create('small', '', '这条旧片没有逐镜记录。'));
     }
@@ -599,6 +607,7 @@ const recordPage = (() => {
     };
   }
   function init(actions) {
+    recordProcess.init();
     handlers = actions;
     restoreView();
     observer = new IntersectionObserver(entries => {
