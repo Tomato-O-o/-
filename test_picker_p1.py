@@ -103,7 +103,8 @@ class PickerRegression(unittest.TestCase):
             b.save(
                 home / (item + ".json"),
                 {
-                    "keys": ["a"],
+                    "keys": ["a" * 64],
+                    "shots": [["a" * 64, 0, 15]],
                     "facts": "v1",
                     "item": item,
                     "seconds": 15,
@@ -116,6 +117,8 @@ class PickerRegression(unittest.TestCase):
                 patch.object(local_proof, "HOME", home),
                 patch("related_preview.related",return_value=[]),
                 patch.object(local_proof, "live") as live,
+                patch("related_preview.library.entry", return_value={"id": "a" * 64}),
+                patch("related_preview.preview_allowed", return_value=True) as allowed,
             ):
                 live.return_value = ("v1", {}, "苹果干")
                 self.assertTrue(client.get(url).json()["previewOnly"])
@@ -127,6 +130,11 @@ class PickerRegression(unittest.TestCase):
                     ).status_code,
                     403,
                 )
+                allowed.assert_called_with(item, [{"id": "a" * 64}], {"a" * 64})
+                allowed.return_value = False
+                self.assertIsNone(client.get(url).json())
+                self.assertEqual(client.get(url + "?version=" + sha).status_code, 409)
+                allowed.return_value = True
                 live.return_value = ("v2", {}, "苹果干")
                 self.assertEqual(client.get(url + "?version=" + sha).status_code, 409)
 

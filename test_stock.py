@@ -45,6 +45,45 @@ class QueueTests(unittest.TestCase):
             db.execute("create table shop_search(shop text)")
         q.init("店")
 
+    def test_short_stock_name_only_after_full_visual_check(self):
+        allowed = {"k": ("果干", "苹果干片", "果干")}
+        self.assertTrue(q.matches_trial(allowed, "k", "苹果"))
+        self.assertFalse(q.matches_trial({}, "k", "苹果"))
+        self.assertFalse(q.matches_trial(allowed, "k", "苹果汁"))
+        self.assertFalse(q.matches_trial(allowed, "other", "苹果干片"))
+
+    def test_offer_and_play_recheck_current_rights_and_shop(self):
+        import json
+
+        product = {"name": "点心"}
+        receipt = {"source": {"key": "k"}, "qc": {"seconds": 5}, "at": "now", "plan": []}
+        with b.connect(q.DB, True) as db:
+            db.execute("insert into task(id,shop,term,stage,active,receipt) values(?,?,?,?,1,?)",
+                       ("job", "店", "点心", q.DONE, json.dumps(receipt)))
+        held = set()
+
+        def check(item, rows, pending, *, shop):
+            self.assertEqual((item, rows, shop), ("item", [{"id": "k"}], "店"))
+            return product, {} if pending else {"k": (1, 1)}, {"k": ("点心", "点心", "")}, {}
+
+        with (
+            patch.object(q.service, "catalog", return_value={"item": product}),
+            patch.object(plan.library, "entry", return_value={"id": "k"}),
+            patch.object(q.material_match, "edit_links", return_value=({}, held)),
+            patch.object(q.related_preview, "preview_sources", side_effect=check),
+            patch.object(q, "playable", return_value="movie"),
+        ):
+            self.assertEqual(len(q.status("店", "item")["rows"]), 1)
+            self.assertEqual(q.play("店", "job", "item"), "movie")
+            held.add("k")
+            self.assertEqual(q.status("店", "item")["rows"], [])
+            with self.assertRaises(HTTPException) as stale:
+                q.play("店", "job", "item")
+            self.assertEqual(stale.exception.status_code, 409)
+            with self.assertRaises(HTTPException) as other:
+                q.play("乙", "job", "item")
+            self.assertEqual(other.exception.status_code, 403)
+
     def test_verify_rebuilds_caption_from_current_events(self):
         import editorial
         events = [dict(id=str(i), actions=[a], safe=[[0, 6000]])

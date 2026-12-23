@@ -15,7 +15,7 @@ from p1 import base as b
 from p1 import service
 
 HOME = b.HOME / "自动搭配"
-RULE = "mix-6"
+RULE = "mix-7"
 
 
 def current(item):
@@ -61,7 +61,9 @@ def choose(item, selected, target):
         return [], related_preview.gap_reason(target, {})[1] + "。"
     idx = mix.index()
     rows, _, held = inventory(selected or idx)
-    saved, usable, _, targets, failures = related_preview.scan(item, list(rows.values()), held)
+    saved, usable, targets, failures = related_preview.preview_sources(
+        item, list(rows.values()), held, manual=bool(selected)
+    )
     if saved["name"] != target[0] and sku_match.profile(saved["name"]) != target:
         raise ValueError("商品资料已变化")
     if not usable:
@@ -69,7 +71,6 @@ def choose(item, selected, target):
     candidates = {
         key: [s for s in idx.get(key, []) if mix.subject(s["e"], targets[key][1])]
         for key in usable
-        if selected or not related_preview.needs_review(rows[key], targets[key], usable[key])
     }
     primary = [k for k, v in candidates.items() if len(v) >= (1 if selected else 2)]
     if selected and set(primary) != set(selected):
@@ -135,11 +136,15 @@ def choose(item, selected, target):
                     options.append(dict(s, role=role, reason=reason, score=score))
         options.sort(key=lambda s: s["score"], reverse=True)
         others, _, blocked = inventory({s["e"]["k"] for s in options})
+        allowed = related_preview.support_allowed(
+            item, [r for k, r in others.items() if k not in keys], blocked
+        )
         extra = []
         for s in options:
             key = s["e"]["k"]
             if (
                 key not in others
+                or (key not in keys and key not in allowed)
                 or not mix.free_segment(others[key], blocked)
                 or len(sku_match.images.usable_views(others[key])) < 2
                 or any(
@@ -199,7 +204,13 @@ def live(item, selected, plan):
     evidence = []
     if not (main | extra) <= rows.keys():
         raise ValueError("素材信息已变化")
-    saved, usable, _, targets, _ = related_preview.scan(item, [rows[k] for k in main], held)
+    saved, usable, targets, _ = related_preview.preview_sources(
+        item, [rows[k] for k in main], held, manual=bool(selected), shop=product[0]
+    )
+    if not main <= usable.keys() or extra - main != related_preview.support_allowed(
+        item, [rows[k] for k in extra - main], held, product[0]
+    ):
+        raise ValueError("主片或搭配镜头的商品证据已变化")
     if saved["name"] != product[1] or saved.get("imageUrl") != product[2]:
         raise ValueError("商品资料已变化")
     target = related_preview.shared_target(product[1], main, targets)

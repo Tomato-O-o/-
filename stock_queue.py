@@ -317,7 +317,38 @@ def playable(job):
     return movie_path(job, receipt)
 
 
-def play(shop, key):
+def trial_keys(shop, item, product, jobs):
+    rows = {}
+    for job in jobs:
+        if job["stage"] != DONE:
+            continue
+        try:
+            key = json.loads(job["receipt"])["source"]["key"]
+            if key not in rows:
+                rows[key] = planner.library.entry(key)
+        except (ValueError, OSError, KeyError, TypeError):
+            continue
+    if not rows:
+        return {}
+    sources = list(rows.values())
+    _, held = material_match.edit_links(sources)
+    current, usable, targets, _ = related_preview.preview_sources(item, sources, held, shop=shop)
+    if current != product:
+        raise HTTPException(409, "商品信息已变化")
+    return {key: targets[key] for key in usable}
+
+
+def matches_trial(allowed, key, term):
+    # A short name is only useful after the independent full visual check above.
+    # playable() separately verifies the recorded term, captions and source.
+    target = allowed.get(key)
+    return bool(target and isinstance(term, str) and (
+        planner.sku_match.same_subject(term, target[1])
+        or planner.sku_match.short_subject(term, target)
+    ))
+
+
+def play(shop, key, item=None):
     scope(shop)
     with b.connect(DB) as db:
         job = db.execute(
@@ -327,19 +358,24 @@ def play(shop, key):
     if not job:
         raise HTTPException(404, "该试片已失效")
     try:
+        if item:
+            product = service.catalog(shop).get(item)
+            source = json.loads(job["receipt"])["source"]["key"]
+            if not product or not matches_trial(
+                trial_keys(shop, item, product, [job]), source, job["term"]
+            ):
+                raise ValueError("不符合自动试剪条件")
         return playable(job)
-    except (ValueError, OSError, KeyError) as exc:
+    except (ValueError, OSError, KeyError, TypeError) as exc:
         raise HTTPException(409, "来源或授权发生变化，已停止播放") from exc
 
 
 def status(shop, item=None):
     scope(shop)
-    target = None
     if item:
         product = service.catalog(shop).get(item)
         if not product or product.get("conflictingTitles"):
             raise HTTPException(409, "商品信息已变化")
-        target = planner.sku_match.profile(product["name"])
     with b.connect(DB) as db:
         data = dict(
             db.execute("select * from setting where shop=?", (shop,)).fetchone()
@@ -350,23 +386,19 @@ def status(shop, item=None):
              order by stage=? desc,priority desc,term""",
             (shop, DONE),
         ).fetchall()
+    allowed = trial_keys(shop, item, product, jobs) if item else {}
     for row in jobs:
         info = {k: row[k] for k in ("term", "id", "stage", "reason")}
         if "TimeoutExpired" in (info["reason"] or ""):
             info["reason"] = "上次处理超时，请缩短原片或降低分辨率后重新入库。"
-        if target and (row["term"] != target[1] or row["stage"] != DONE):
+        if item and row["stage"] != DONE:
             continue
         if row["stage"] == DONE:
-            receipt = json.loads(row["receipt"])
             try:
+                receipt = json.loads(row["receipt"])
+                if item and not matches_trial(allowed, receipt["source"]["key"], row["term"]):
+                    continue
                 playable(row)
-                if target:
-                    source = receipt["source"]["key"]
-                    current, scores = related_preview.assess(
-                        item, [planner.library.entry(source)], set()
-                    )
-                    if source not in scores or current != product:
-                        continue
                 info.update(
                     seconds=receipt["qc"]["seconds"],
                     at=receipt["at"],
@@ -381,11 +413,11 @@ def status(shop, item=None):
                         for s in receipt["plan"]
                     ],
                 )
-            except (ValueError, OSError, KeyError):
-                if target:
+            except (ValueError, OSError, KeyError, TypeError):
+                if item:
                     continue
                 info.update(stage="已失效", reason="原片、授权、文件或镜头证据已变化。")
         data["rows"].append(info)
-    if target:
+    if item:
         data["name"] = product["name"]
     return data

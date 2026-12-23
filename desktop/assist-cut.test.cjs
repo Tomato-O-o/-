@@ -2,7 +2,8 @@
 
 const assert = require('node:assert/strict');
 const { test } = require('node:test');
-const { select, cut, inventory, subject, trialSources } = require('../web/assist-cut.js');
+const { select, cut, inventory, subject, trialSources, visible, canPreview, restoreRows,
+  receiptMatches, evidenceText, follow } = require('../web/assist-cut.js');
 
 const itemId = '1107300200225';
 const product = { itemId, name: '正宗锦大手工花生牛轧糖500g' };
@@ -169,6 +170,76 @@ test('per-edit evidence takes priority without promoting trial rows or mixing gr
   const otherGroup = { ...trial, deliveryGroup: '另一组-' + itemId };
   assert.deepEqual(select([trial, foreign, approved, otherGroup], product), { exact: true, rows: [approved] });
   assert.equal(select([trial, foreign, { ...approved, usage: '' }], product).exact, false);
+});
+
+test('only explicit reviewable sources allow a local manual trial', async t => {
+  const row = { ...base, sourceFit: { manual: true, trial: false }, selectedMatch: { itemId, tier: '待补查' } };
+  assert.equal(canPreview(row, itemId, true), true);
+  const suspended = { ...row, sourceFit: { manual: false, trial: false } };
+  assert.equal(visible(suspended, itemId, true), true);
+  assert.equal(canPreview(suspended, itemId, true), false);
+  assert.deepEqual(trialSources([row], itemId), []);
+  assert.equal(canPreview({ ...row, usage: '' }, itemId, true), false);
+  const formal = { ...row, deliveryGroup: itemId, sourceFit: { formalOnly: true, trial: false },
+    selectedMatch: { itemId, tier: '高优候选' } };
+  assert.equal(select([formal], product).exact, true);
+  assert.equal(canPreview(formal, itemId, true), false);
+  const fetch = t.mock.method(global, 'fetch', async () => {
+    throw new Error('unexpected submission');
+  });
+  for (const selection of [{ rows: [row] }, { rows: [formal], specified: true }, { rows: [formal], exact: true }]) {
+    await assert.rejects(cut({ ...product, localOnly: true }, selection, () => {}, () => true, cache()), /变化/);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('restore checks shop, product, source revision and use after a review change', () => {
+  const row = { ...base, stamp: 'now', sourceFit: { manual: true, trial: false },
+    selectedMatch: { itemId, tier: '待补查' } };
+  const data = { rows: [row], sourceVersion: 'current', shop: '甲' };
+  const task = { ...product, shop: '甲', ids: [row.id], stamps: ['now'], exact: false, manual: true, version: 'current' };
+  assert.deepEqual(restoreRows(task, data, product), [row]);
+  for (const change of [{ manual: false }, { exact: true }, { version: 'old' }, { stamps: ['old'] }, { shop: '乙' }]) {
+    assert.deepEqual(restoreRows({ ...task, ...change }, data, product), []);
+  }
+  assert.deepEqual(restoreRows(task, { ...data, rows: [{ ...row, usage: '' }] }, product), []);
+  assert.equal(receiptMatches(task, { ...task, item: itemId, preview: true }), true);
+  assert.equal(receiptMatches(task, { ...task, item: itemId, preview: false }), false);
+});
+
+test('a revoked retry drops the prior receipt without exporting or fetching a movie', async t => {
+  const storage = cache();
+  const task = { key: 'e'.repeat(32), cache: 'previous', version: 'v', itemId, ids: [base.id] };
+  storage.setItem('assist-active', JSON.stringify(task));
+  storage.setItem(task.cache, task.key);
+  const fetch = t.mock.method(global, 'fetch', async path => {
+    assert.equal(path, '/jobs/' + task.key + '?assist=true');
+    return Response.json({ detail: '授权已变化' }, { status: 409 });
+  });
+  await assert.rejects(follow(task, () => {}, () => true, storage), /授权已变化/);
+  assert.equal(storage.getItem('assist-active'), undefined);
+  assert.equal(storage.getItem(task.cache), undefined);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('late shop response cannot start sync after switching product', async t => {
+  let release;
+  const waiting = new Promise(resolve => {
+    release = resolve;
+  });
+  const fetch = t.mock.method(global, 'fetch', () => waiting);
+  let active = true;
+  const previous = inventory(product, () => active);
+  active = false;
+  release(Response.json({ shops: ['甲'], sourceSearch: true }));
+  assert.equal(await previous, undefined);
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test('evidence shows the detailed reasons once without conflating the compatibility count', () => {
+  const result = evidenceText({ sourceGapCounts: { identity: 9 },
+    sourceEvidence: { identity: 1, detail: 2, context: 3, conflict: 3, usage: 0, formal_only: 1 } });
+  assert.equal(result, '主体或多帧证据不足 1 条，缺指定形态实拍 2 条，仅搭配或制作关系 3 条，主品、形态或限定冲突 3 条，缺有效正式组或独立试剪证据 1 条');
 });
 
 test('publisher distinguishes empty form, prior product and unsaved work', t => {

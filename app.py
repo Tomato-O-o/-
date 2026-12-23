@@ -90,6 +90,7 @@ async def lifespan(application):
 app = FastAPI(openapi_url=None, docs_url=None, redoc_url=None,lifespan=lifespan)
 pool = ThreadPoolExecutor(max_workers=1)
 jobs = {}
+assist_receipts = {}
 LIMIT = 1024**3
 analysis_lock = threading.Lock()
 
@@ -115,6 +116,14 @@ async def local_only(request: Request, next_call):
             max_bytes = 12*1024*1024
         if not size.isdecimal() or int(size) > max_bytes:
             return JSONResponse({'detail':'请求过大，请减少素材或缩短提示词'},413)
+    movie = re.fullmatch(r'/guanghe/([a-f0-9]{32})(?:/video|/cover)?/?', request.url.path)
+    if movie and request.method in ('GET', 'HEAD'):
+        receipt = assist_receipt(movie[1])
+        if receipt:
+            try:
+                await run_in_threadpool(verify_receipt, receipt)
+            except HTTPException as exc:
+                return JSONResponse({'detail': exc.detail}, exc.status_code, headers={'Cache-Control': 'no-store'})
     response = await next_call(request)
     if request.url.path.startswith('/guanghe'):
         response.headers['Cache-Control'] = 'no-store'
@@ -1110,6 +1119,10 @@ def run(key,edit,inputs,tmp,sources=None,workflow=None,assets=None):
             with originals.preserve(OUT,inputs,assets,trace,edit.keep_originals) as rows:
                 for _,_,record in takes:
                     record['originals']=rows
+                    if workflow.get('assist'):
+                        record['assist']=workflow['assist']
+                if workflow.get('assist'):
+                    recheck_assist(workflow['assist'])
                 jobs[key]=save_batch(key,takes,batch,timeline,started)
             return
         name = f'成片-{datetime.now():%Y%m%d-%H%M%S}-{key}.mp4'
@@ -1159,9 +1172,19 @@ def run(key,edit,inputs,tmp,sources=None,workflow=None,assets=None):
         shutil.rmtree(tmp, ignore_errors=True)
 
 @app.get('/jobs/{key}')
-async def status(key:str):
+async def status(key:str, assist:bool=False):
+    receipt = assist_receipt(key)
+    if assist and not receipt:
+        if jobs.get(key, {}).get('state') == 'uploading':
+            raise HTTPException(404, '选品任务尚未完成核对')
+        exists = key in jobs or (flowtrace.valid(key) and next(OUT.glob(f'成片-*-{key}.mp4'), None))
+        raise HTTPException(409 if exists else 404, '没有可复核的选品任务，请重新选品')
+    if receipt:
+        await run_in_threadpool(verify_receipt, receipt)
     if key in jobs:
         job=jobs[key]
+        if assist:
+            job = dict(job, assist=receipt)
         if job.get('planning'):
             events=(flowtrace.snapshot(key) or {}).get('events',[])
             if events:
@@ -1172,7 +1195,7 @@ async def status(key:str):
         if result:
             row=history_info(result)
             batch=row['quality'].get('inspection',{}).get('batch')
-            return {'state':'ready','file':result.name,'percent':100,'message':'成片已保存',
+            return {**({'assist':receipt} if assist else {}),'state':'ready','file':result.name,'percent':100,'message':'成片已保存',
                     'timing':{'sources':row['sources'],'quality':row['quality'],'batch':batch}}
     raise HTTPException(404,'没有找到此任务，请检查本地成片记录')
 
@@ -1196,19 +1219,67 @@ def validate_plan(edit,trace):
         raise ValueError('分镜已变化或记录过期，请重新规划，手动修改后请使用高级编辑')
 
 
-def check_assist_sources(slots,item_id,brief):
+def assist_receipt(key):
+    if not flowtrace.valid(key):
+        return None
+    if key in jobs:
+        return assist_receipts.get(key)
+    movie = next(OUT.glob(f'成片-*-{key}.mp4'), None)
+    if movie:
+        return (flowtrace.read(movie.with_suffix('.workflow.json')) or {}).get('assist')
+
+
+def recheck_assist(receipt):
+    from types import SimpleNamespace
+    slots = receipt['ids']
+    if (not isinstance(slots, list) or not 1 <= len(slots) <= 6 or len(set(slots)) != len(slots)
+            or not all(isinstance(k, str) and re.fullmatch('[a-f0-9]{64}', k) for k in slots)
+            or not isinstance(receipt['preview'], bool) or not isinstance(receipt['manual'], bool)
+            or not receipt['shop'] or not receipt['version'] or len(receipt['stamps']) != len(slots)):
+        raise ValueError('选品记录不完整，请重新选品')
+    brief = SimpleNamespace(names=[''] * len(slots), prompt='', preview_only=receipt['preview'],
+                            canonical_product=receipt['subject'], product_form=receipt['form'])
+    return check_assist_sources(slots, receipt['item'], brief, receipt.copy())
+
+
+def verify_receipt(receipt):
+    try:
+        recheck_assist(receipt)
+    except (KeyError, TypeError, ValueError, OSError) as exc:
+        raise HTTPException(409, '店铺、商品或原片授权已变化，请重新选品') from exc
+
+
+def check_assist_sources(slots,item_id,brief,receipt=None):
+    import related_preview
+    if receipt is None:
+        receipt = {}
+    if not slots or len(set(slots)) != len(slots) or len(slots) > 6:
+        raise ValueError('请重新选择一至六条不同的原片')
+    manual = receipt.get('manual', False)
+    if manual and not brief.preview_only:
+        raise ValueError('手选试剪不能转为正式剪辑')
     items=[library.entry(slot) for slot in slots]
+    if [row['id'] for row in items] != slots:
+        raise ValueError('原片编号已变化')
     with guanghe_review.database() as db:
         shops=material_match.shops(db)
         product=guanghe_review.catalog(db,shops[0])['items'].get(item_id) if len(shops)==1 else None
     if not product:
         raise ValueError('无法核实当前店铺和商品，请重新选品')
+    shop = shops[0]
+    version = related_preview.product_version(shop, item_id, product)
+    stamps = [material_match.facts(row.get('_beforeBinding', row))['stamp'] for row in items]
+    snapshot = {'shop': shop, 'version': version, 'stamps': stamps, 'ids': slots,
+                'item': item_id, 'preview': brief.preview_only, 'manual': manual}
+    if any(receipt.get(k, v) != v for k, v in snapshot.items()):
+        raise ValueError('店铺、商品或原片已变化，请重新选品')
     import sku_match
     linked,held=material_match.edit_links(items)
     if brief.preview_only:
-        import related_preview
-        saved, usable, _, targets, _ = related_preview.scan(item_id, items, held)
-        if saved['name'] != product['name']:
+        saved, usable, targets, _ = related_preview.preview_sources(
+            item_id, items, held, manual=manual, shop=shop, automatic_batch=True
+        )
+        if related_preview.product_version(shop, item_id, saved) != version:
             raise ValueError('商品资料已变化，请重新选品')
         if any(slot not in usable for slot in slots):
             raise ValueError('原片缺少相符的主体、规格或授权证据')
@@ -1219,6 +1290,7 @@ def check_assist_sources(slots,item_id,brief):
     if ((brief.canonical_product and brief.canonical_product!=name) or
             (brief.product_form and brief.product_form!=form)):
         raise ValueError('商品品名或形态已变化，请重新选品')
+    snapshot.update(subject=name, form=form)
     brief.canonical_product,brief.product_form=name,form
     if name and not brief.prompt.startswith(name):
         brief.prompt=name+'，'+brief.prompt
@@ -1230,9 +1302,9 @@ def check_assist_sources(slots,item_id,brief):
     for item in items:
         if len(sku_match.images.usable_views(item)) < 2:
             raise ValueError('缺少两幅独立的商品画面，请补充实拍')
-        if problem := sku_match.variant_problem(item,target):
-            raise ValueError(problem)
         if matcher:
+            if problem := sku_match.variant_problem(item,target):
+                raise ValueError(problem)
             row = dict(state='待复核', usage=library.usage(item))
             _, checked = matcher.classify(item, row, item_id)
             if checked['tier'] not in (sku_match.HIGH, sku_match.AUTO):
@@ -1261,25 +1333,29 @@ def check_assist_sources(slots,item_id,brief):
             raise ValueError('原片同款核对未通过，请重新选品')
     if len(groups)>1:
         raise ValueError('原片同款组不一致')
+    snapshot['group'] = next(iter(groups), '')
+    if receipt.get('group', snapshot['group']) != snapshot['group']:
+        raise ValueError('原片同款组已变化，请重新选品')
+    receipt.update(snapshot)
     brief.names=[item['name'] for item in items]
     return {item['id']: dict(item=item_id, shop=shops[0], name=product['name'])
             for item in items if item['id'] in verified and item['id'] not in linked
             and not library.product_group(item)}
 
 
-def plan_and_render(key,brief,inputs,tmp,form,slots,item_id):
+def plan_and_render(key,brief,inputs,tmp,form,slots,item_id,receipt):
     with library.delivery_scope() as evidence:
-        _plan_and_render(key,brief,inputs,tmp,form,slots,item_id,evidence)
+        _plan_and_render(key,brief,inputs,tmp,form,slots,item_id,evidence,receipt)
 
 
-def _plan_and_render(key,brief,inputs,tmp,form,slots,item_id,evidence):
+def _plan_and_render(key,brief,inputs,tmp,form,slots,item_id,evidence,receipt):
     try:
-        evidence.update(check_assist_sources(slots,item_id,brief))
+        evidence.update(check_assist_sources(slots,item_id,brief,receipt))
         with flowtrace.planning(key,brief,form,director.DEFAULT_MODEL):
             result=draft_from_media(brief,inputs,tmp)
             flowtrace.finish(result)
         edit=Edit.model_validate({**result['edit'].model_dump(),'auto_check':True,'batch_size':1})
-        if evidence != check_assist_sources(slots,item_id,brief):
+        if evidence != check_assist_sources(slots,item_id,brief,receipt):
             raise ValueError("同款资格已变化，请重新选品")
         assets,sources=render_sources(form,inputs,edit)
         trace=flowtrace.snapshot(key)
@@ -1297,7 +1373,7 @@ def _plan_and_render(key,brief,inputs,tmp,form,slots,item_id,evidence):
         return
     finally:
         analysis_lock.release()
-    run(key,edit,inputs,tmp,sources,{'planning':trace},assets)
+    run(key,edit,inputs,tmp,sources,{'planning':trace,'assist':receipt},assets)
 
 
 @app.get('/assist/stock/{item}')
@@ -1315,7 +1391,7 @@ def stock_offer(item: str, shop: str, version: str = ''):
             return JSONResponse(result, headers=headers)
         if not any(row['id'] == version for row in rows):
             raise HTTPException(409, '商品或试片信息变化，请重新选品')
-        return FileResponse(stock_queue.play(shop, version), media_type='video/mp4', headers=headers)
+        return FileResponse(stock_queue.play(shop, version, item), media_type='video/mp4', headers=headers)
     except (OSError, ValueError, KeyError):
         raise HTTPException(503, '无法核对库存信息，请稍后重试')
 
@@ -1323,6 +1399,8 @@ def stock_offer(item: str, shop: str, version: str = ''):
 class CombinationPreview(BaseModel):
     model_config = ConfigDict(strict=True, extra='forbid')
     item: str = Field(pattern=r'^[1-9][0-9]{7,18}$')
+    shop: str | None = Field(default=None, min_length=1)
+    version: str | None = Field(default=None, pattern=r'^[0-9a-f]{64}$')
     sources: list[Annotated[str, Field(pattern=r'^[0-9a-f]{64}$')]] = Field(default_factory=list, max_length=6)
 
 
@@ -1332,6 +1410,12 @@ def combination_preview(change: CombinationPreview):
     if not analysis_lock.acquire(blocking=False):
         raise HTTPException(409, '本机正在分析其他素材，请稍后重试')
     try:
+        if change.shop or change.version:
+            import related_preview
+            shop, name, image = mix_preview.current(change.item)
+            current = related_preview.product_version(shop, change.item, {'name': name, 'imageUrl': image})
+            if change.shop != shop or change.version != current:
+                raise ValueError('店铺或商品信息已变化')
         return mix_preview.produce(change.item, change.sources)
     except (ValueError, OSError, KeyError, TypeError):
         logging.exception('组合试剪未通过复核')
@@ -1362,7 +1446,13 @@ def cooking_preview(change: PepperPreview):
     if not analysis_lock.acquire(blocking=False):
         raise HTTPException(409, '本机正在分析其他素材，请稍后重试')
     try:
-        return pepper_story.produce(change.item, change.primary)
+        import related_preview
+        if not related_preview.preview_allowed(change.item, [library.entry(change.primary)], {change.primary}):
+            raise ValueError('主片不符合试剪条件')
+        result = pepper_story.produce(change.item, change.primary)
+        if result and not related_preview.lookup(change.item):
+            raise ValueError('搭配试剪已失效')
+        return result
     except (ValueError, OSError, KeyError, TypeError):
         logging.exception('本机搭配试剪未通过复核')
         raise HTTPException(409, '搭配镜头或同款信息已变化，已停止，请重新核对')
@@ -1402,12 +1492,45 @@ async def submit(request:Request,key:str):
     return await enqueue_job(request,key,assistant=False)
 
 
+async def assist_request(request):
+    async with request.form(max_files=0, max_fields=7, max_part_size=65536) as form:
+        required = {'itemId', 'slots', 'brief'}
+        if (not required <= form.keys() or len(form.multi_items()) != len(form)
+                or set(form) - required - {'selection', 'shop', 'version', 'stamps'}
+                or form.get('selection', 'auto') not in ('auto', 'manual')):
+            raise ValueError('选品参数错误')
+        item_id = form['itemId']
+        brief = Brief.model_validate_json(form['brief'])
+        slots = json.loads(form['slots'])
+        if (not re.fullmatch('[1-9][0-9]{0,18}',item_id)
+                or not isinstance(slots,list) or not 1<=len(slots)<=6
+                or not all(isinstance(k,str) and re.fullmatch('[a-f0-9]{64}',k) for k in slots)
+                or len(slots)!=len(set(slots)) or not brief.local_cut or not brief.strict_sources
+                or brief.fill_from_library or brief.voice or brief.mix_count!=1 or brief.common_shots):
+            raise ValueError('选品剪辑仅支持一至六条不同的本机同款实拍')
+        receipt = {'manual': form.get('selection') == 'manual',
+                   'request': guanghe_review.digest(brief.model_dump(mode='json'))}
+        for field in ('shop', 'version', 'stamps'):
+            if field in form:
+                receipt[field] = json.loads(form[field]) if field == 'stamps' else form[field]
+        await run_in_threadpool(check_assist_sources, slots, item_id, brief, receipt)
+        return form, slots, item_id, brief, receipt
+
+
 async def enqueue_job(request:Request,key:str,*,assistant:bool):
     if not re.fullmatch('[a-f0-9]{32}',key):
         raise HTTPException(422,'无效的剪辑任务')
-    if key in jobs:
-        return jobs[key]
-    if next(OUT.glob(f'成片-*-{key}.mp4'),None):
+    if key in jobs or next(OUT.glob(f'成片-*-{key}.mp4'),None):
+        original = assist_receipt(key)
+        if assistant or original:
+            if not assistant or not original:
+                raise HTTPException(409, '无法核实原任务，请重新选品')
+            try:
+                *_, current = await assist_request(request)
+            except (ValueError, KeyError, TypeError, OSError) as exc:
+                raise HTTPException(409, '选品或授权发生变化，请重新选品') from exc
+            if current != original:
+                raise HTTPException(409, '任务编号已用于其他选品或剪辑参数')
         return await status(key)
     if any(j['state'] in ('uploading','running') for j in jobs.values()):
         raise HTTPException(409,'本机正在导出其他视频，请稍后再试')
@@ -1415,6 +1538,7 @@ async def enqueue_job(request:Request,key:str,*,assistant:bool):
     # The final receipt and MP4 are published by same-volume renames.
     work_root = ROOT if ROOT.stat().st_dev == OUT.stat().st_dev else OUT.resolve()
     tmp = Path(tempfile.mkdtemp(prefix='.job-',dir=work_root))
+    assist_receipts.pop(key, None)
     jobs[key] = {'state':'uploading','message':'正在导入素材','percent':1}
     try:
         if assistant:
@@ -1423,20 +1547,11 @@ async def enqueue_job(request:Request,key:str,*,assistant:bool):
                 jobs.pop(key,None)
                 shutil.rmtree(tmp,ignore_errors=True)
                 raise HTTPException(409,'本机正在分析其他素材，请稍后再试')
-            async with request.form(max_files=0,max_fields=3,max_part_size=65536) as form:
-                item_id=form['itemId']
-                brief=Brief.model_validate_json(form['brief'])
-                slots=json.loads(form['slots'])
-                if (set(form)!={'itemId','slots','brief'} or not re.fullmatch('[1-9][0-9]{0,18}',item_id)
-                        or not isinstance(slots,list) or not 1<=len(slots)<=6
-                        or not all(isinstance(k,str) and re.fullmatch('[a-f0-9]{64}',k) for k in slots)
-                        or len(slots)!=len(set(slots)) or not brief.local_cut or not brief.strict_sources
-                        or brief.fill_from_library or brief.voice or brief.mix_count!=1 or brief.common_shots):
-                    raise ValueError('选品剪辑仅支持一至六条不同的本机同款实拍')
-                await run_in_threadpool(check_assist_sources,slots,item_id,brief)
-                inputs=await read_files(form,tmp)
+            form, slots, item_id, brief, receipt = await assist_request(request)
+            assist_receipts[key] = receipt
+            inputs=await read_files(form,tmp)
             jobs[key]={'state':'running','message':'正在分析镜头和编排文案','percent':1,'planning':True}
-            pool.submit(plan_and_render,key,brief,inputs,tmp,form,slots,item_id)
+            pool.submit(plan_and_render,key,brief,inputs,tmp,form,slots,item_id,receipt)
             lock_owned=False
             return jobs[key]
         async with request.form(max_files=24,max_fields=2,max_part_size=65536) as form:
@@ -1579,6 +1694,9 @@ def history():
 def result(name:str):
     if not re.fullmatch(r'成片-\d{8}-\d{6}-[a-f0-9]{32}\.mp4',name) or not (OUT/name).is_file():
         raise HTTPException(404,'该成片已移动或删除')
+    receipt = assist_receipt(Path(name).stem.rsplit('-', 1)[1])
+    if receipt:
+        verify_receipt(receipt)
     return FileResponse(OUT/name)
 
 app.include_router(material_match.router)

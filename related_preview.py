@@ -117,7 +117,15 @@ def reusable(row, links, held, item, target, twins):
 def lookup(item):
     exact = local_proof.lookup(item)
     if exact:
-        return exact
+        data = b.read(b.local(local_proof.HOME / (item + ".json"), local_proof.HOME))
+        if (data["sha"] != exact[1]["sha"] or data["item"] != item
+                or sorted({shot[0] for shot in data["shots"]}) != data["keys"]):
+            return None
+        primary = {data["story"]["primary"]} if data.get("story") else set(data["keys"])
+        rows = [library.entry(k) for k in data["keys"]]
+        if preview_allowed(item, rows, primary):
+            return exact
+        return None
     twins = related(item)
     for owner in twins:
         path = local_proof.HOME / (owner + ".json")
@@ -136,7 +144,7 @@ def lookup(item):
         target = sku_match.profile(meta["name"])
         rows = [library.entry(k) for k in data["keys"]]
         links, held = material_match.edit_links(rows)
-        if not all(
+        if not preview_allowed(item, rows, set(data["keys"])) or not all(
             links.get(row["id"]) == owner
             and reusable(row, links, held, item, target, twins)
             for row in rows
@@ -181,12 +189,24 @@ def related_name(query, raw, target, scores):
             bool(scores and scores[0] >= .84 and scores[1] >= .72))
 
 
-def scan(item, rows, held, *, decisions=None):
+def product_version(shop, item, product):
+    return b.fingerprint([shop, item, product["name"], product.get("imageUrl")])
+
+
+def visual_decision(raw, target, scores, has_photo):
+    if has_photo and (not scores or scores[0] < .50 or scores[1] < .45):
+        return scene_mix.SubjectDecision("photo", "主图与独立实拍画面未通过核对")
+    return scene_mix.subject_decision(raw, target, scores=scores)
+
+
+def scan(item, rows, held, *, decisions=None, expected_shop=""):
     with b.connect(b.CATALOG) as db:
         shops = material_match.shops(db)
         if len(shops) != 1:
             raise ValueError("请核实当前店铺")
         shop = service.scope(shops[0])
+        if expected_shop and shop != expected_shop:
+            raise ValueError("店铺已变化，请重新选品")
         product = b.products(db, shop).get(item)
         if not product or product.get("conflictingTitles"):
             raise ValueError("商品资料已变化")
@@ -212,11 +232,9 @@ def scan(item, rows, held, *, decisions=None):
                         failures[key] = "usage"
                     else:
                         failures[key] = "restricted"
-                elif image is not None and (not scores or scores[0] < .50 or scores[1] < .45):
-                    failures[key] = "photo"
                 else:
-                    decision = scene_mix.subject_decision(raw, target, scores=scores)
-                    if decisions is not None:
+                    decision = visual_decision(raw, target, scores, image is not None)
+                    if decisions is not None and decision.role != "photo":
                         decisions[key] = decision
                     if decision.role == "primary":
                         accepted[key] = scores or (None, None)
@@ -226,7 +244,7 @@ def scan(item, rows, held, *, decisions=None):
 
 
 def assess(item, rows, held):
-    return scan(item, rows, held)[:2]
+    return preview_sources(item, rows, held)[:2]
 
 
 def shared_target(title, keys, targets):
@@ -287,6 +305,74 @@ def trial_priority(row, target):
     return priority, profile["heard"] and profile["seen"]
 
 
+def source_fit(row, target, scores, decision):
+    priority, corroborated = trial_priority(row, target)
+    score = scores[0]
+    proof = decision.visual_label
+    formal = decision.role == "formal_only"
+    review = needs_review(row, target, scores, visual_label=proof)
+    alias = sku_match.known(row.get("_beforeBinding", row)) != target[1] and not proof
+    manual = decision.role == "primary" and priority >= 0
+    trial = manual and not review and not alias and (score is not None or corroborated or bool(proof))
+    reason = (
+        "仅限已核实的正式组，不能试剪" if formal else
+        "口播或字幕有疑点，暂停试剪" if priority < 0 else
+        "主品限定信息待核对" if review or alias else
+        "多帧相符" if score is not None or proof else
+        "品名已核对，缺主图" if corroborated else
+        "缺少交叉佐证，待核对"
+    )
+    return {
+        "rank": priority + (score or 0), "trial": trial, "manual": manual, "formalOnly": formal,
+        "visualLabel": proof, "role": "仅正式" if formal else "主片" if trial else "待核",
+        "corroborated": corroborated, "reason": target[1] + " · " + reason,
+    }
+
+
+def preview_sources(item, rows, held, *, manual=False, shop="", automatic_batch=False):
+    """Only explicit selection may use a reviewable primary. No veto is overridable."""
+    decisions = {}
+    saved, accepted, _, targets, failures = scan(
+        item, rows, held, decisions=decisions, expected_shop=shop
+    )
+    mode = "manual" if manual else "trial"
+    for row in rows:
+        key = row["id"]
+        if key not in accepted:
+            continue
+        fit = source_fit(row, targets[key], accepted[key], decisions[key])
+        if not fit[mode] or (automatic_batch and not manual and len(rows) > 1
+                             and (len(rows) > 4 or not fit["corroborated"])):
+            failures[key] = "review"
+            del accepted[key]
+    return saved, accepted, targets, failures
+
+
+def support_allowed(item, rows, held, shop=""):
+    """Only independent inserts are eligible. Never relabel a vetoed primary as support."""
+    if not rows:
+        return set()
+    _, _, _, failures = preview_sources(item, rows, held, shop=shop)
+    with b.connect(b.CATALOG) as db:
+        shops = material_match.shops(db)
+        if len(shops) != 1 or (shop and shops[0] != shop):
+            return set()
+        current = service.scope(shops[0])
+        return {r["id"] for r in rows if scene_mix.free_segment(r, held)
+                and r["id"] not in failures
+                and not blocked(db, current, r["id"], item)}
+
+
+def preview_allowed(item, rows, primary):
+    _, held = material_match.edit_links(rows)
+    saved, usable, targets, _ = preview_sources(item, rows, held)
+    if not primary or not primary <= usable.keys():
+        return False
+    shared_target(saved["name"], primary, targets)
+    extra = [r for r in rows if r["id"] not in primary]
+    return len(extra) == len(support_allowed(item, extra, held))
+
+
 def gap_reason(target, failures):
     if scene_mix.UNSAFE_TITLE.search(target[0]):
         return "RESTRICTED", "商品涉及特殊适用人群或用途，自动试剪已暂停，请先核对商品资料"
@@ -298,6 +384,7 @@ def gap_reason(target, failures):
     if kinds == {"history"}:
         return "HISTORY", "相关原片均有暂缓、旧登记待重审或历史不符记录，请在素材商品复核中查看"
     reasons = {
+        "review": "仅可人工核对或已暂停试剪",
         "identity": "具体商品、形态或多帧证据不足",
         "formal_only": "缺少有效正式组或独立试剪证据",
         "conflict": "原片主品、形态或限定与选品冲突",
@@ -326,7 +413,7 @@ def picker(shop, product):
     rows = library.catalog()
     _, held = material_match.edit_links(rows)
     decisions = {}
-    saved, accepted, related, targets, failures = scan(product.id, rows, held, decisions=decisions)
+    saved, accepted, related, targets, failures = scan(product.id, rows, held, decisions=decisions, expected_shop=shop)
     if saved["name"] != product.name or (
         product.imageUrl and saved.get("imageUrl") != product.imageUrl
     ):
@@ -345,12 +432,8 @@ def picker(shop, product):
         if k not in accepted and not (k in eligible and failures.get(k) == "formal_only"):
             continue
         score, second = accepted.get(k, (None, None))
-        # Require both speech and on-screen text for automatic multi-source edits.
-        priority, corroborated = trial_priority(r, target)
-        proof = decisions[k].visual_label
-        review = k not in accepted or needs_review(r, target, accepted[k], visual_label=proof)
-        alias = sku_match.known(r.get("_beforeBinding", r)) != target[1] and not proof
-        trial = not review and not alias and priority >= 0 and (score is not None or corroborated or bool(proof))
+        fit = source_fit(r, target, (score, second), decisions[k])
+        trial = fit["trial"]
         match = {
             "tier": sku_match.HIGH if trial or k in eligible else sku_match.WAIT,
             "itemId": product.id,
@@ -373,26 +456,7 @@ def picker(shop, product):
                 "selectedMatch": match,
                 "deliveryGroup": eligible.get(k, ""),
                 "stamp": material_match.facts(r.get("_beforeBinding", r))["stamp"],
-                "sourceFit": {
-                    "rank": priority + (score or 0),
-                    "trial": trial,
-                    "visualLabel": proof,
-                    "role": "主片" if trial else "待核",
-                    "corroborated": corroborated,
-                    "reason": target[1]
-                    + " · "
-                    + (
-                        "主品限定信息待核对"
-                        if review or alias
-                        else "口播或字幕待核对"
-                        if priority < 0
-                        else "多帧相符"
-                        if score or proof
-                        else "品名已核对，缺主图"
-                        if corroborated
-                        else "缺少交叉佐证，待核对"
-                    ),
-                },
+                "sourceFit": fit,
             }
         )
     result.sort(key=lambda r: r["sourceFit"]["rank"], reverse=True)
@@ -406,6 +470,7 @@ def picker(shop, product):
     return {
         "shop": shop,
         "products": {product.id: saved},
+        "sourceVersion": product_version(shop, product.id, saved),
         "rows": result,
         "reusable": True,
         "sourceTerm": result[0]["selectedMatch"]["canonical_product"] if result else base[1],

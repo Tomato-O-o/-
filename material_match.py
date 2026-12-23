@@ -226,6 +226,14 @@ def evaluate(item, data, last):
         if best['tier']==sku_match.AUTO:
             row.update(state='自动绑定',reason=best['reason'],bound=best['itemId'])
         if picker_code and selected:
+            # The batch endpoint recomputes this same selection before accepting any token.
+            if selected['tier'] in (sku_match.HIGH, sku_match.AUTO):
+                decision = subject_gate(item, picker_code, data['matcher'])
+                if decision.role not in ('primary', 'formal_only'):
+                    tier = sku_match.WAIT if decision.role == 'identity' else sku_match.BLOCK
+                    selected = dict(selected, tier=tier, reason=decision.reason, strong=False)
+                elif decision.role == 'formal_only':
+                    selected = dict(selected, formalOnly=True, reason=decision.reason, strong=False)
             row['selectedMatch'] = selected
     row['token'] = review.digest([data['shop'], data['version'], info, last, row['state'],
                                   row['bound'], ready, row.get('productMatch'), row['usage'],
@@ -240,6 +248,24 @@ def persist(db, shop, row):
                (shop, row['id'], raw, review.now()))
 
 
+def subject_gate(item, code, matcher):
+    import related_preview as preview
+
+    raw = item.get('_beforeBinding', item)
+    base = matcher.targets[code]
+    image = matcher.photos.get(code)
+    query = preview.product_query.parse(matcher.products[code]['name'])
+    target, scores = preview.scored_target(raw, query, image, matcher.indexed)
+    if preview.scene_mix.UNSAFE_TITLE.search(query.title):
+        return preview.scene_mix.SubjectDecision('restricted', '商品用途受限')
+    decision = preview.visual_decision(raw, target, scores, image is not None)
+    if decision.role not in ('primary', 'formal_only'):
+        return decision
+    if target != base or sku_match.short_subject(sku_match.known(raw), base):
+        return preview.scene_mix.SubjectDecision('identity', '缺少正式同款依据')
+    return decision
+
+
 def delivery_groups(items, code, shop='', name=''):
     """Read-only, per-edit eligibility. Never use a preview score as an approval."""
     linked, held = edit_links(items)
@@ -247,7 +273,10 @@ def delivery_groups(items, code, shop='', name=''):
     for item in items:
         key = item['id']
         group = library.product_group(item) or linked.get(key, '')
-        if (key in held or linked.get(key, code) != code or not library.licensed(item)
+        raw = item.get('_beforeBinding', item)
+        if (item.get('archived') or raw.get('archived') or not library.licensed(raw)
+                or re.search('不补镜|禁用|禁止使用|不可用', raw.get('tags', ''))
+                or key in held or linked.get(key, code) != code or not library.licensed(item)
                 or not item.get('video') or item.get('previewOnly') or item.get('indexState') != 'ready'
                 or (group and group != code and not group.endswith('-' + code))):
             continue
@@ -269,10 +298,15 @@ def delivery_groups(items, code, shop='', name=''):
         if not product or product.get('conflictingTitles') or (name and name != product['name']):
             return {}
         matcher = scope(db, shop)['matcher']
+        current = matcher.products.get(code)
+        if (not current or current['name'] != product['name']
+                or current.get('imageUrl') != product.get('imageUrl')):
+            return {}
         for item, group, row in candidates:
             key = item['id']
             if (related_preview.blocked(db, shop, key, code)
                     or (not group and last_decision(db, shop, key))
+                    or subject_gate(item, code, matcher).role not in ('primary', 'formal_only')
                     or sku_match.variant_problem(item, sku_match.profile(product['name']))):
                 continue
             row.update(state='待复核', usage=library.usage(item), bound=code if group else '')
@@ -445,6 +479,10 @@ def sync(change: PickerSync):
         match = row.get('selectedMatch')
         if match:
             row['sourceFit'] = None
+            if match.get('formalOnly'):
+                row['sourceFit'] = {'rank': 0, 'trial': False, 'manual': False,
+                                    'formalOnly': True, 'reason': match['reason']}
+                continue
             if match['tier']==sku_match.HIGH and not row['bound']:
                 score = match['visualScore']
                 row['sourceFit'] = dict(rank=int(match['strong'])*2+(score if score is not None else -1),

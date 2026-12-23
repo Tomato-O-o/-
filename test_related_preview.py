@@ -157,6 +157,57 @@ class ReuseTest(unittest.TestCase):
         self.raw.update(product_form="鲜果")
         self.assertEqual(rp.scene_mix.subject_decision(self.raw, target).role, "conflict")
 
+    def test_modes_reject_veto_and_require_visual_evidence(self):
+        target = sku_match.profile("苹果干")
+        with patch.object(rp, "trial_priority", return_value=(5, True)):
+            decision = rp.scene_mix.subject_decision(self.raw, target)
+            with patch.object(rp, "needs_review", return_value=True):
+                fit = rp.source_fit(self.raw, target, (None, None), decision)
+                self.assertTrue(fit["manual"])
+                self.assertFalse(fit["trial"])
+            for role in ("formal_only", "history", "detail", "conflict", "context", "identity", "photo"):
+                with self.subTest(role=role):
+                    denied = rp.scene_mix.SubjectDecision(role, role)
+                    fit = rp.source_fit(self.raw, target, (1., 1.), denied)
+                    self.assertFalse(fit["trial"] or fit["manual"])
+                    self.assertEqual(fit["formalOnly"], role == "formal_only")
+        with patch.object(rp, "trial_priority", return_value=(-1, False)):
+            fit = rp.source_fit(self.raw, target, (1., 1.), decision)
+            self.assertFalse(fit["manual"] or fit["trial"])
+
+    def test_replay_cannot_turn_review_into_primary_or_support(self):
+        import mix_preview as mix
+
+        key = self.raw["id"]
+        plan = [
+            {"shot": [key, i * 2, duration], "role": role, "event": str(i)}
+            for i, (duration, role) in enumerate([(2, "主片"), (1, "备菜"), (2, "主片")])
+        ]
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("create table material_audit(shop,asset,data)")
+        with (
+            patch.object(rp.b, "connect", return_value=db),
+            patch.object(rp.material_match, "shops", return_value=["shop"]),
+            patch.object(rp.service, "scope", return_value="shop"),
+            patch.object(rp.b, "products", return_value={ITEM: {"name": "苹果干"}}),
+            patch.object(mix, "inventory", return_value=({key: self.raw}, {}, set())),
+            patch.object(rp, "trial_priority", return_value=(5, True)),
+            patch.object(rp, "needs_review", return_value=True),
+            patch.object(rp.library, "source") as source,
+        ):
+            self.assertIn(key, rp.preview_sources(ITEM, [self.raw], set(), manual=True)[1])
+            self.assertFalse(rp.support_allowed(ITEM, [self.raw], set()))
+            with self.assertRaisesRegex(ValueError, "商品证据"):
+                mix.live(ITEM, [], plan)
+            with self.assertRaisesRegex(ValueError, "店铺"):
+                rp.preview_sources(ITEM, [self.raw], set(), shop="other")
+            for changes in ({"canonical_source": "双视觉模型"}, {"tags": "禁止使用"}, {"product_form": "鲜果"}):
+                with (self.subTest(changes=changes), patch.dict(self.raw, changes),
+                      self.assertRaisesRegex(ValueError, "商品证据")):
+                    mix.live(ITEM, [key], plan)
+            source.assert_not_called()
+
     def test_scope_and_intake(self):
         with (
             patch.object(rp.b, "read", return_value={"shop": "shop"}),

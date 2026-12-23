@@ -179,7 +179,11 @@ class ContextTests(unittest.TestCase):
         path = "/assist/cooking-preview"
         payload = {"item": "1100000000001", "primary": "a" * 64}
         headers = {"X-Local-Edit": "1"}
-        with patch.object(story, "produce", return_value=None) as produce:
+        with (
+            patch.object(story, "produce", return_value=None) as produce,
+            patch.object(app.library, "entry", return_value={"id": payload["primary"]}),
+            patch("related_preview.preview_allowed", return_value=False) as allowed,
+        ):
             self.assertEqual(client.post(path, json=payload).status_code, 403)
             self.assertEqual(
                 client.post(
@@ -191,6 +195,10 @@ class ContextTests(unittest.TestCase):
                 self.assertEqual(
                     client.post(path, json=payload, headers=headers).status_code, 409
                 )
+            allowed.assert_not_called()
+            self.assertEqual(client.post(path, json=payload, headers=headers).status_code, 409)
+            allowed.assert_called_once_with(payload["item"], [{"id": payload["primary"]}], {payload["primary"]})
             produce.assert_not_called()
+            allowed.return_value = True
             self.assertIsNone(client.post(path, json=payload, headers=headers).json())
             produce.assert_called_once_with(payload["item"], payload["primary"])

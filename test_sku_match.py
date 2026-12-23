@@ -290,7 +290,15 @@ class Batch(unittest.TestCase):
         self.assertEqual(self.send(itemId='22222222222'),409)
         self.assertFalse(any(r['bound'] for r in self.sync()))
 
+    def test_less_specific_label_cannot_bypass_picker_by_batch(self):
+        self.assertTrue(all(row['selectedMatch']['tier']==sku.BLOCK for row in self.rows))
+        self.assertEqual(self.send(),409)
+        self.assertFalse(any(r['bound'] for r in self.sync()))
+
     def test_rollback_and_concurrent_replay(self):
+        for item in self.media.values():
+            item.update(canonical_product='纸皮核桃',product_form='带壳')
+        self.payload['rows'] = [{'id': r['id'], 'token': r['token']} for r in self.sync()[:6]]
         rows = self.payload['rows']
         self.assertEqual(self.send(rows=[rows[0],dict(rows[1],token='0'*64)]),409)
         self.assertFalse(any(r['bound'] for r in self.sync()))

@@ -88,6 +88,19 @@ class MaterialTest(unittest.TestCase):
             replay=self.client.post('/assist/jobs',data=data,headers={'X-Workflow-Id':key})
             self.assertEqual(replay.json(),first.json())
             self.assertEqual(send(key).json(),first.json())
+            self.assertEqual(send(key,shop='乙').status_code,409)
+            self.assertEqual(send(key,selection='manual').status_code,409)
+            self.assertEqual(send(key,brief=json.dumps(dict(brief, prompt='另一版'))).status_code,409)
+            self.assertEqual(self.client.post('/jobs/'+key,data=data).status_code,409)
+            with patch.dict(self.row,tags='禁止使用'):
+                self.assertEqual(send(key).status_code,409)
+                self.assertEqual(self.client.get('/jobs/'+key).status_code,409)
+                self.assertEqual(self.client.post('/assist/jobs',data=data,
+                                                 headers={'X-Workflow-Id':key}).status_code,409)
+            receipt=self.client.get('/jobs/'+key+'?assist=true').json()['assist']
+            self.assertEqual(receipt['shop'],'甲')
+            self.assertFalse(receipt['manual'])
+            self.assertFalse(receipt['preview'])
             self.assertEqual(send(uuid4().hex).status_code,409)
             enqueue.assert_called_once()
             worker,*args=enqueue.call_args.args
@@ -98,6 +111,19 @@ class MaterialTest(unittest.TestCase):
         self.assertFalse(app.analysis_lock.locked())
         self.assertEqual(self.client.get('/jobs/'+key).json(),dict(state='failed',message='选镜失败'))
         self.assertFalse(args[3].exists())
+
+    def test_assist_recovery_rejects_unverified_or_revoked_receipt(self):
+        key = '1'*32
+        movie = app.OUT / f'成片-20261223-120000-{key}.mp4'
+        movie.write_bytes(b'local')
+        url = '/jobs/' + key + '?assist=true'
+        self.assertEqual(self.client.get(url).status_code, 409)
+        receipt = {'ids': [self.key], 'item': self.code, 'shop': '甲', 'preview': True,
+                   'subject': '核桃', 'form': '', 'manual': True, 'stamps': ['prior']}
+        self.assertTrue(app.flowtrace.save(movie.with_suffix('.workflow.json'), {'assist': receipt}))
+        with patch.object(library, 'entry', return_value=dict(self.row, tags='禁止使用')):
+            for path in (url, '/jobs/'+key, '/output/'+movie.name, '/guanghe/'+key+'/video'):
+                self.assertEqual(self.client.get(path).status_code, 409, path)
 
     def test_edit_only_match_rechecked_and_never_bound(self):
         import numpy as np
