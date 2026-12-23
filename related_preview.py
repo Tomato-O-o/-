@@ -4,7 +4,9 @@ This module cannot bind a source, grant usage, generate a draft or approve a SKU
 """
 
 import json
+import logging
 import re
+from functools import lru_cache
 
 import library
 import local_proof
@@ -15,6 +17,8 @@ import sku_images
 import sku_match
 from p1 import base as b
 from p1 import service
+
+LOG = logging.getLogger(__name__)
 
 
 def photo(shop, product):
@@ -179,14 +183,20 @@ def related_name(query, raw, target, scores):
     term = target[1]
     if not term or term in sku_match.UNKNOWN:
         return False
-    if (sku_match.same_subject(word, term) or sku_match.coarse_match(word, term)
-            or sku_match.exact_reference(scores)):
-        return True
-    # Semantic and photographic leads are diagnostic, never proof of a SKU by themselves.
     visual = sku_match.match_name(raw.get("_visualProduct") or "")
-    return (sku_match.same_subject(visual, term) or
-            query.leads(word, term) or sku_match.short_subject(word, target) or
-            bool(scores and scores[0] >= .84 and scores[1] >= .72))
+    return _name_lead(query, word, visual, target) or _photo_lead(scores)
+
+
+def _photo_lead(scores):
+    return bool(scores and scores[0] >= .84 and scores[1] >= .72)
+
+
+def _name_lead(query, word, visual, target):
+    # Semantic and photographic leads are diagnostic, never proof of a SKU by themselves.
+    term = target[1]
+    return (sku_match.same_subject(word, term) or sku_match.coarse_match(word, term)
+            or (visual != word and sku_match.same_subject(visual, term))
+            or query.leads(word, term) or sku_match.short_subject(word, target))
 
 
 def product_version(shop, item, product):
@@ -199,7 +209,40 @@ def visual_decision(raw, target, scores, has_photo):
     return scene_mix.subject_decision(raw, target, scores=scores)
 
 
-def scan(item, rows, held, *, decisions=None, expected_shop=""):
+@lru_cache(maxsize=1)
+def _normalizer(shop):
+    # Pure vocabulary only. Discard the previous shop's dictionary on a switch.
+    return lru_cache(maxsize=1024)(_words)
+
+
+def _words(label, visual):
+    # Pure spelling normalization. No source id, binding or shop decision.
+    return sku_match.known({"category": label}), sku_match.match_name(visual)
+
+
+def _lead(query, base, raw, scores, terms, normalize):
+    label = raw.get("canonical_product") or raw.get("category") or ""
+    visual = raw.get("_visualProduct") or ""
+    if len(label) + len(visual) > 128 or raw.get("productOverride"):
+        normalize = _words
+    word, visual = normalize(label, visual)
+    if word not in terms:
+        terms[word] = query.describes(word), _name_lead(query, word, word, base)
+    specific, lead = terms[word]
+    # interpretation can only refine a phrase described in the listing. Its
+    # decision still depends on this source's physical form and picture evidence.
+    if specific:
+        target = sku_match.interpretation(query, raw, scores)
+        if target != base:
+            return target, related_name(query, raw, target, scores)
+    if not base[1] or base[1] in sku_match.UNKNOWN:
+        return base, False
+    if not lead and visual and visual != word:
+        lead = sku_match.same_subject(visual, base[1])
+    return base, lead or _photo_lead(scores)
+
+
+def scan(item, rows, held, *, decisions=None, expected_shop="", gallery=False):
     with b.connect(b.CATALOG) as db:
         shops = material_match.shops(db)
         if len(shops) != 1:
@@ -215,11 +258,28 @@ def scan(item, rows, held, *, decisions=None, expected_shop=""):
         views = sku_images.views() if image is not None else {}
         accepted, related, targets, failures = {}, [], {}, {}
         if not scene_mix.UNSAFE_TITLE.search(query.title):
-            for row in rows:
+            batch = sku_images.catalog_scores(shop, rows, views, image) if gallery else None
+            terms = {}
+            base = sku_match.profile(query.title)
+            use_terms = batch is not None or (gallery and image is None and sku_images.snapshot_enabled())
+            normalize = None
+            for index, row in enumerate(rows):
                 key = row["id"]
                 raw = row.get("_beforeBinding", row)
-                target, scores = scored_target(row, query, image, views)
-                if not related_name(query, raw, target, scores):
+                if use_terms:
+                    scores = batch[index] if batch is not None else None
+                    try:
+                        if normalize is None:
+                            normalize = _normalizer(shop)
+                        target, lead = _lead(query, base, raw, scores, terms, normalize)
+                    except Exception:
+                        LOG.exception("词表不可用，回退逐条核对")
+                        _normalizer.cache_clear()
+                        use_terms = False
+                if not use_terms:
+                    target, scores = scored_target(row, query, image, views)
+                    lead = related_name(query, raw, target, scores)
+                if not lead:
                     continue
                 related.append(row)
                 targets[key] = target
@@ -410,10 +470,17 @@ def source_gap(rows, held, target, accepted):
 def picker(shop, product):
     # Every live catalog row can contribute visual evidence, independent of filename.
     service.scope(shop)
+    with sku_images.gallery(shop):
+        return _picker(shop, product)
+
+
+def _picker(shop, product):
     rows = library.catalog()
     _, held = material_match.edit_links(rows)
     decisions = {}
-    saved, accepted, related, targets, failures = scan(product.id, rows, held, decisions=decisions, expected_shop=shop)
+    saved, accepted, related, targets, failures = scan(
+        product.id, rows, held, decisions=decisions, expected_shop=shop, gallery=True
+    )
     if saved["name"] != product.name or (
         product.imageUrl and saved.get("imageUrl") != product.imageUrl
     ):

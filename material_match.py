@@ -274,9 +274,9 @@ def delivery_groups(items, code, shop='', name=''):
         key = item['id']
         group = library.product_group(item) or linked.get(key, '')
         raw = item.get('_beforeBinding', item)
-        if (item.get('archived') or raw.get('archived') or not library.licensed(raw)
+        if (item.get('archived') or raw.get('archived')
                 or re.search('不补镜|禁用|禁止使用|不可用', raw.get('tags', ''))
-                or key in held or linked.get(key, code) != code or not library.licensed(item)
+                or key in held or linked.get(key, code) != code
                 or not item.get('video') or item.get('previewOnly') or item.get('indexState') != 'ready'
                 or (group and group != code and not group.endswith('-' + code))):
             continue
@@ -304,12 +304,20 @@ def delivery_groups(items, code, shop='', name=''):
             return {}
         for item, group, row in candidates:
             key = item['id']
+            # Without an existing group only a new AUTO match can qualify.
+            # Matcher requires a current two-view reference score for AUTO.
+            if not group and code not in matcher.photos:
+                continue
             if (related_preview.blocked(db, shop, key, code)
                     or (not group and last_decision(db, shop, key))
                     or subject_gate(item, code, matcher).role not in ('primary', 'formal_only')
                     or sku_match.variant_problem(item, sku_match.profile(product['name']))):
                 continue
-            row.update(state='待复核', usage=library.usage(item), bound=code if group else '')
+            raw = item.get('_beforeBinding', item)
+            usage = library.usage(item)
+            if not usage or (raw is not item and not library.licensed(raw)):
+                continue
+            row.update(state='待复核', usage=usage, bound=code if group else '')
             best, checked = matcher.classify(item, row, code)
             if not checked or checked['tier'] not in (sku_match.HIGH, sku_match.AUTO):
                 continue

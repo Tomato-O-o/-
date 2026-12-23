@@ -3,6 +3,7 @@ from contextvars import ContextVar
 from contextlib import contextmanager
 import hashlib
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -14,6 +15,7 @@ from functools import lru_cache
 
 from PIL import Image
 from pydantic import BaseModel, ConfigDict, Field
+from pydantic_core import from_json
 
 from engine import ROOT, VIDEOS, media_path
 import autoindex
@@ -154,14 +156,66 @@ def _load(index,stamp):
                             apply_product(row,check['product'],check['origin'])
         return {row['id']:row for row in rows},features
 
+def file_revision(path):
+    """A replacement can retain both its length and its previous modification time."""
+    try:
+        st = path.stat()
+    except FileNotFoundError:
+        return None
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+class DirectoryWatch:
+    """One-shot subtree change notification. No callback, debounce or polling delay."""
+
+    def __init__(self, folder):
+        self.folder = folder
+        self.handle = None
+        if os.name == 'nt':
+            import ctypes
+            from ctypes import wintypes
+
+            api = ctypes.WinDLL('kernel32', use_last_error=True)
+            watch = api.FindFirstChangeNotificationW
+            watch.argtypes = [wintypes.LPCWSTR, wintypes.BOOL, wintypes.DWORD]
+            watch.restype = wintypes.HANDLE
+            self.wait = api.WaitForSingleObject
+            self.wait.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+            self.wait.restype = wintypes.DWORD
+            self.release = api.FindCloseChangeNotification
+            self.release.argtypes = [wintypes.HANDLE]
+            self.release.restype = wintypes.BOOL
+            # File/directory names, attributes, size, last write and creation time.
+            handle = watch(str(folder), True, 0x5F)
+            if handle in (None, wintypes.HANDLE(-1).value):
+                raise ctypes.WinError(ctypes.get_last_error())
+            self.handle = handle
+
+    def unchanged(self):
+        # Only WAIT_TIMEOUT means the handle is valid and no change was signalled.
+        return self.handle is not None and self.wait(self.handle, 0) == 258
+
+    def close(self):
+        if self.handle is not None:
+            self.release(self.handle)
+            self.handle = None
+
+
+def invalidate_index():
+    # An in-place rewrite may restore the old mtime, size and Windows file id.
+    # Do not rebuild a changed gallery from an older decoded NPZ.
+    _load.cache_clear()
+    product_evidence.load.cache_clear()
+
+
 def indexed():
     path=BASE/'index'/'catalog.npz'
     if not path.exists():
         return {},None
     reviews=BASE/'category-review-1217.json'
     audit=BASE/'product-review-v1.json'
-    return _load(path,(path.stat().st_mtime_ns,reviews.stat().st_mtime_ns if reviews.exists() else 0,
-                       product_evidence.stamp(BASE),audit.stat().st_mtime_ns if audit.is_file() else 0))
+    return _load(path, tuple(file_revision(p) for p in
+                             (path, reviews, BASE/product_evidence.VERSION, audit)))
 
 def _linked_path(info):
     root=media_path(POOL).resolve()
@@ -280,9 +334,9 @@ def describe_video(info,records):
     return product_labels.fuse(row,clues)
 
 
-def entry(key,archived=False,*,bindings=None):
+def entry(key,archived=False,*,bindings=None, catalog_index=None):
     metadata = directory(key)/'info.json'
-    index=indexed()[0].get(key)
+    index=(indexed()[0] if catalog_index is None else catalog_index).get(key)
     if metadata.is_file():
         info=json.loads(metadata.read_text('utf8'))
         if index and info.get('linked'):
@@ -362,20 +416,22 @@ def editing_group(item, goal=''):
     return product_group(item) or linked.get(key, '')
 
 
-@lru_cache(maxsize=4)
-def _roster(path,stamp):
-    return frozenset(json.loads(path.read_text(encoding='utf8'))['ids'])
+def _roster(path):
+    # Read fresh for every check, including rewrites that preserved the timestamp.
+    ids = from_json(path.read_bytes(), cache_strings=False)['ids']
+    if not isinstance(ids, list):
+        raise TypeError('授权清单格式异常')
+    return ids
 
 
-@lru_cache(maxsize=4)
-def _import_policy(path, stamp):
+def _import_policy(path):
     return json.loads(path.read_text(encoding='utf8')).get('importedVideos') is True
 
 
 def imports_authorized():
     path = BASE / 'import-authorization.json'
     try:
-        return _import_policy(path, path.stat().st_mtime_ns)
+        return _import_policy(path)
     except (OSError, ValueError, AttributeError):
         return False
 
@@ -388,7 +444,7 @@ def usage(item):
         return '单独登记'
     path=BASE/'operations-20261217.json'
     try:
-        if item.get('id') in _roster(path,path.stat().st_mtime_ns):
+        if item.get('id') in _roster(path):
             return '运营授权'
     except (OSError,ValueError,TypeError,KeyError):
         pass
@@ -439,10 +495,12 @@ def catalog(*, include_stills=False):
     records=astra_review.snapshot(BASE,astra_review.stamp(BASE))
     import material_match
     bindings=material_match.manual_bindings()
+    index = indexed()[0]
     items={key:material_match.label_for_binding(describe_video(dict(item,indexState='ready'),records),
                                                bindings.get(key))
-           for key,item in indexed()[0].items()}
-    items.update({p.parent.name:entry(p.parent.name,True,bindings=bindings) for p in BASE.glob('*/info.json')
+           for key,item in index.items()}
+    items.update({p.parent.name:entry(p.parent.name,True,bindings=bindings,catalog_index=index)
+                  for p in BASE.glob('*/info.json')
                   if re.fullmatch('[a-f0-9]{64}',p.parent.name)})
     return sorted((item for item in items.values() if include_stills or item.get('video')),
                   key=lambda item:item['name'].casefold())
