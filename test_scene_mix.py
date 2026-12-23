@@ -89,6 +89,21 @@ class MixTest(unittest.TestCase):
             "茶点",
         )
 
+    def test_audience_titles_use_normal_mix_and_shot_checks(self):
+        target = ("饼干宝宝", "饼干", "未明确")
+        tea = event(["茶汤", "白杯"], ["倒茶"])
+        self.assertEqual(mix.relation(target, set(), tea)[0], "配饮")
+        self.assertIsNone(mix.relation(target, set(), dict(tea, risk=["模糊或黑帧"])))
+        for selected in ([], ["clip"]):
+            with (self.subTest(selected=selected), patch.object(mix, "index", return_value={}),
+                  patch.object(preview, "inventory", return_value=({}, {}, set())),
+                  patch.object(preview.related_preview, "preview_sources",
+                               return_value=({"name": target[0]}, {}, {}, {"clip": "history"})) as check):
+                shots, reason = preview.choose("123", selected, target)
+                self.assertFalse(shots)
+                self.assertIn("历史", reason)
+                check.assert_called_once_with("123", [], set(), manual=bool(selected))
+
     def test_novel_pair_requires_actual_context(self):
         target = ("小型折叠收纳架", "收纳架", "未明确")
         seen = mix.tokens(["收纳架", "运动外套", "手指", "杯子"])

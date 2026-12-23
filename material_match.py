@@ -256,8 +256,6 @@ def subject_gate(item, code, matcher):
     image = matcher.photos.get(code)
     query = preview.product_query.parse(matcher.products[code]['name'])
     target, scores = preview.scored_target(raw, query, image, matcher.indexed)
-    if preview.scene_mix.UNSAFE_TITLE.search(query.title):
-        return preview.scene_mix.SubjectDecision('restricted', '商品用途受限')
     decision = preview.visual_decision(raw, target, scores, image is not None)
     if decision.role not in ('primary', 'formal_only'):
         return decision

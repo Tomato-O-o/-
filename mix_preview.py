@@ -57,8 +57,6 @@ def clean(s, chosen):
 
 
 def choose(item, selected, target):
-    if mix.UNSAFE_TITLE.search(target[0]):
-        return [], related_preview.gap_reason(target, {})[1] + "。"
     idx = mix.index()
     rows, _, held = inventory(selected or idx)
     saved, usable, targets, failures = related_preview.preview_sources(

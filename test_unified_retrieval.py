@@ -138,9 +138,35 @@ class RetrievalTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             rp.shared_target('黑豆', ['a', 'b'], {'a': sm.profile('黑豆'), 'b': sm.profile('黄豆')})
 
+    def test_audience_and_use_words_do_not_skip_evidence(self):
+        for suffix in ("婴儿", "幼儿", "宝宝", "孕妇专用", "儿童专用", "药用", "宠物专用"):
+            title = "黑豆" + suffix
+            with self.subTest(title=title):
+                result = self.pick(title)
+                self.assertEqual(result["sourceGapCode"], "")
+                self.assertEqual([r["id"] for r in result["rows"]], [self.raw["id"]])
+                target = sm.profile(title)
+                self.assertIsNotNone(rp.compatible(self.raw, set(), target, None, {}))
+                matcher = SimpleNamespace(targets={"123": target}, products={"123": self.saved},
+                                          photos={}, indexed={})
+                self.assertEqual(rp.material_match.subject_gate(self.raw, "123", matcher).role, "primary")
+                with patch.dict(self.raw, tags="禁止使用"):
+                    self.assertEqual(self.pick(title)["sourceEvidence"], {"usage": 1})
+                    self.assertIsNone(rp.compatible(self.raw, set(), target, None, {}))
+                with patch.dict(self.raw, canonical_source="OCR+口播", canonical_evidence=[title] * 2):
+                    self.assertEqual(self.pick(title)["sourceGapCode"], "EVIDENCE")
+                self.held.add(self.raw["id"])
+                self.assertEqual(self.pick(title)["sourceGapCode"], "HISTORY")
+                self.held.clear()
+
+    def test_audience_does_not_override_subject_or_shape_conflicts(self):
+        self.assertEqual(self.pick("黄豆宝宝")["sourceGapCode"], "NO_MATCH")
+        self.raw.update(canonical_product="核桃", product_form="带壳")
+        self.photo.return_value = self.vector
+        self.assertEqual(self.pick("去壳核桃儿童专用")["sourceEvidence"], {"conflict": 1})
+
     def test_distinct_reasons_and_history_veto(self):
-        for title, code in [('官方旗舰店', 'UNKNOWN'), ('黑豆宠物专用', 'RESTRICTED'),
-                            ('黄豆', 'NO_MATCH')]:
+        for title, code in [('官方旗舰店', 'UNKNOWN'), ('黄豆', 'NO_MATCH')]:
             with self.subTest(title=title):
                 self.assertEqual(self.pick(title)['sourceGapCode'], code)
         self.held.add(self.raw['id'])

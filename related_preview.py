@@ -87,7 +87,7 @@ def blocked(db, shop, key, item):
 
 def compatible(row, held, target, image, views):
     raw = row.get("_beforeBinding", row)
-    if scene_mix.UNSAFE_TITLE.search(target[0]) or not scene_mix.free_segment(row, held):
+    if not scene_mix.free_segment(row, held):
         return None
     scores = None
     if image is not None:
@@ -257,49 +257,48 @@ def scan(item, rows, held, *, decisions=None, expected_shop="", gallery=False):
         image = photo(shop, product)
         views = sku_images.views() if image is not None else {}
         accepted, related, targets, failures = {}, [], {}, {}
-        if not scene_mix.UNSAFE_TITLE.search(query.title):
-            batch = sku_images.catalog_scores(shop, rows, views, image) if gallery else None
-            terms = {}
-            base = sku_match.profile(query.title)
-            use_terms = batch is not None or (gallery and image is None and sku_images.snapshot_enabled())
-            normalize = None
-            for index, row in enumerate(rows):
-                key = row["id"]
-                raw = row.get("_beforeBinding", row)
-                if use_terms:
-                    scores = batch[index] if batch is not None else None
-                    try:
-                        if normalize is None:
-                            normalize = _normalizer(shop)
-                        target, lead = _lead(query, base, raw, scores, terms, normalize)
-                    except Exception:
-                        LOG.exception("词表不可用，回退逐条核对")
-                        _normalizer.cache_clear()
-                        use_terms = False
-                if not use_terms:
-                    target, scores = scored_target(row, query, image, views)
-                    lead = related_name(query, raw, target, scores)
-                if not lead:
-                    continue
-                related.append(row)
-                targets[key] = target
-                if key in held or blocked(db, shop, key, item):
-                    failures[key] = "history"
-                elif not scene_mix.free_segment(row, held):
-                    if row.get("indexState") != "ready":
-                        failures[key] = "index"
-                    elif not library.licensed(raw):
-                        failures[key] = "usage"
-                    else:
-                        failures[key] = "restricted"
+        batch = sku_images.catalog_scores(shop, rows, views, image) if gallery else None
+        terms = {}
+        base = sku_match.profile(query.title)
+        use_terms = batch is not None or (gallery and image is None and sku_images.snapshot_enabled())
+        normalize = None
+        for index, row in enumerate(rows):
+            key = row["id"]
+            raw = row.get("_beforeBinding", row)
+            if use_terms:
+                scores = batch[index] if batch is not None else None
+                try:
+                    if normalize is None:
+                        normalize = _normalizer(shop)
+                    target, lead = _lead(query, base, raw, scores, terms, normalize)
+                except Exception:
+                    LOG.exception("词表不可用，回退逐条核对")
+                    _normalizer.cache_clear()
+                    use_terms = False
+            if not use_terms:
+                target, scores = scored_target(row, query, image, views)
+                lead = related_name(query, raw, target, scores)
+            if not lead:
+                continue
+            related.append(row)
+            targets[key] = target
+            if key in held or blocked(db, shop, key, item):
+                failures[key] = "history"
+            elif not scene_mix.free_segment(row, held):
+                if row.get("indexState") != "ready":
+                    failures[key] = "index"
+                elif not library.licensed(raw):
+                    failures[key] = "usage"
                 else:
-                    decision = visual_decision(raw, target, scores, image is not None)
-                    if decisions is not None and decision.role != "photo":
-                        decisions[key] = decision
-                    if decision.role == "primary":
-                        accepted[key] = scores or (None, None)
-                    else:
-                        failures[key] = decision.role
+                    failures[key] = "restricted"
+            else:
+                decision = visual_decision(raw, target, scores, image is not None)
+                if decisions is not None and decision.role != "photo":
+                    decisions[key] = decision
+                if decision.role == "primary":
+                    accepted[key] = scores or (None, None)
+                else:
+                    failures[key] = decision.role
     return product, accepted, related, targets, failures
 
 
@@ -434,8 +433,6 @@ def preview_allowed(item, rows, primary):
 
 
 def gap_reason(target, failures):
-    if scene_mix.UNSAFE_TITLE.search(target[0]):
-        return "RESTRICTED", "商品涉及特殊适用人群或用途，自动试剪已暂停，请先核对商品资料"
     if not target[1] or target[1] in sku_match.UNKNOWN:
         return "UNKNOWN", "无法确定主商品，请核对完整品名、用途和配件后重选"
     if not failures:

@@ -33,7 +33,6 @@ COOK = re.compile("炒|拌匀|凉拌|焯水|撒入|撒上|装盘|盛出|盛饭|�
 DRINK = re.compile("茶汤|茶水|茶叶|干茶|咖啡|豆浆|牛奶|果汁")
 BAKE = re.compile("饼干|面包|吐司|糕点|蛋糕|馒头|餐包")
 STAPLE = re.compile("白饭|米饭|面条|面食|粥|面片|面丝")
-UNSAFE_TITLE = re.compile("婴|幼儿|宝宝|孕妇专用|儿童专用|药用|宠物")
 TRUST = {"多模态抽帧", "人工修正", "复核"}
 
 
@@ -270,8 +269,6 @@ def uses(target):
     title, term, form = target
     group = product_vocab.GROUPS.get(term)
     modes = set()
-    if UNSAFE_TITLE.search(title):
-        return modes
     if (
         group in ("坚果与果干", "零食糕点")
         or form in ("果干", "带壳", "去壳")
@@ -304,7 +301,7 @@ def uses(target):
 def relation(target, shared, e):
     """Prefer objects actually co-visible with the subject, then explicit uses and meal roles."""
     title, term, _ = target
-    if not admissible(e) or UNSAFE_TITLE.search(title):
+    if not admissible(e):
         return None
     action = "、".join(e["actions"])
     objects = "、".join(e["objects"])
