@@ -1227,11 +1227,14 @@ def check_assist_sources(slots,item_id,brief):
             if checked['tier'] not in (sku_match.HIGH, sku_match.AUTO):
                 raise ValueError(checked['reason'])
     linked,held=material_match.edit_links(items)
+    verified = {}
     if brief.preview_only:
         import related_preview
         _, usable = related_preview.assess(item_id, items, held)
         if any(slot not in usable for slot in slots):
             raise ValueError('原片缺少相符的主体、规格或授权证据')
+    else:
+        verified = material_match.delivery_groups(items, item_id, shops[0], product['name'])
     if len(brief.names)!=len(items):
         raise ValueError('原片数量已变化，请重新选品')
     groups=set()
@@ -1245,7 +1248,7 @@ def check_assist_sources(slots,item_id,brief):
             raise ValueError('原片暂不可用，请重新核对')
         if brief.preview_only:
             continue
-        group=library.product_group(item) or linked.get(key,'')
+        group=verified.get(key,'')
         if group:
             groups.add(group)
         if (linked.get(key,item_id)!=item_id or (group and group!=item_id and not group.endswith('-'+item_id))
@@ -1254,16 +1257,25 @@ def check_assist_sources(slots,item_id,brief):
     if len(groups)>1:
         raise ValueError('原片同款组不一致')
     brief.names=[item['name'] for item in items]
-    # Per-shot layout is decided once the actual timeline and clean rectangles are known.
+    return {item['id']: dict(item=item_id, shop=shops[0], name=product['name'])
+            for item in items if item['id'] in verified and item['id'] not in linked
+            and not library.product_group(item)}
 
 
 def plan_and_render(key,brief,inputs,tmp,form,slots,item_id):
+    with library.delivery_scope() as evidence:
+        _plan_and_render(key,brief,inputs,tmp,form,slots,item_id,evidence)
+
+
+def _plan_and_render(key,brief,inputs,tmp,form,slots,item_id,evidence):
     try:
+        evidence.update(check_assist_sources(slots,item_id,brief))
         with flowtrace.planning(key,brief,form,director.DEFAULT_MODEL):
             result=draft_from_media(brief,inputs,tmp)
             flowtrace.finish(result)
         edit=Edit.model_validate({**result['edit'].model_dump(),'auto_check':True,'batch_size':1})
-        check_assist_sources(slots,item_id,brief)
+        if evidence != check_assist_sources(slots,item_id,brief):
+            raise ValueError("同款资格已变化，请重新选品")
         assets,sources=render_sources(form,inputs,edit)
         trace=flowtrace.snapshot(key)
         validate_plan(edit,trace)
@@ -1416,7 +1428,7 @@ async def enqueue_job(request:Request,key:str,*,assistant:bool):
                         or len(slots)!=len(set(slots)) or not brief.local_cut or not brief.strict_sources
                         or brief.fill_from_library or brief.voice or brief.mix_count!=1 or brief.common_shots):
                     raise ValueError('选品剪辑仅支持一至六条不同的本机同款实拍')
-                check_assist_sources(slots,item_id,brief)
+                await run_in_threadpool(check_assist_sources,slots,item_id,brief)
                 inputs=await read_files(form,tmp)
             jobs[key]={'state':'running','message':'正在分析镜头和编排文案','percent':1,'planning':True}
             pool.submit(plan_and_render,key,brief,inputs,tmp,form,slots,item_id)

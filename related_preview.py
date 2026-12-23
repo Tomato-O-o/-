@@ -233,12 +233,13 @@ def picker(shop, product):
         product.imageUrl and saved.get("imageUrl") != product.imageUrl
     ):
         raise ValueError("商品信息已变化")
+    eligible = material_match.delivery_groups(rows, product.id, shop, product.name)
     result = []
     for r in rows:
         k = r["id"]
-        if k not in accepted:
+        if k not in accepted and k not in eligible:
             continue
-        score, second = accepted[k]
+        score, second = accepted.get(k, (None, None))
         # Require both speech and on-screen text for automatic multi-source edits.
         priority, corroborated = trial_priority(r, target)
         alias = sku_match.known(r.get("_beforeBinding", r)) != target[1]
@@ -262,6 +263,7 @@ def picker(shop, product):
                 "ids": [],
                 "labels": [target[1]],
                 "selectedMatch": match,
+                "deliveryGroup": eligible.get(k, ""),
                 "stamp": material_match.facts(r.get("_beforeBinding", r))["stamp"],
                 "sourceFit": {
                     "rank": priority + (score or 0),

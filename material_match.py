@@ -240,6 +240,50 @@ def persist(db, shop, row):
                (shop, row['id'], raw, review.now()))
 
 
+def delivery_groups(items, code, shop='', name=''):
+    """Read-only, per-edit eligibility. Never use a preview score as an approval."""
+    linked, held = edit_links(items)
+    candidates = []
+    for item in items:
+        key = item['id']
+        group = library.product_group(item) or linked.get(key, '')
+        if (key in held or linked.get(key, code) != code or not library.licensed(item)
+                or not item.get('video') or item.get('previewOnly') or item.get('indexState') != 'ready'
+                or (group and group != code and not group.endswith('-' + code))):
+            continue
+        row = facts(item)
+        if row['conflict'] or (row['ids'] and row['ids'] != [code]):
+            continue
+        candidates.append((item, group, row))
+    if not candidates:
+        return {}
+    from p1 import base
+    import related_preview
+    result = {}
+    with review.database() as db:
+        names = shops(db)
+        if len(names) != 1 or (shop and names[0] != shop):
+            return {}
+        shop = names[0]
+        product = base.products(db, shop).get(code)
+        if not product or product.get('conflictingTitles') or (name and name != product['name']):
+            return {}
+        matcher = scope(db, shop)['matcher']
+        for item, group, row in candidates:
+            key = item['id']
+            if (related_preview.blocked(db, shop, key, code)
+                    or (not group and last_decision(db, shop, key))
+                    or sku_match.variant_problem(item, sku_match.profile(product['name']))):
+                continue
+            row.update(state='待复核', usage=library.usage(item), bound=code if group else '')
+            best, checked = matcher.classify(item, row, code)
+            if not checked or checked['tier'] not in (sku_match.HIGH, sku_match.AUTO):
+                continue
+            if group or (best['itemId'] == code and best['tier'] == sku_match.AUTO):
+                result[key] = group or code
+    return result
+
+
 def edit_links(items):
     """Read only live, single-shop confirmations. Never confer a licence or change tags."""
     if review.stage.DB.parent != library.BASE or not review.stage.DB.is_file():

@@ -12,6 +12,12 @@ const assistCut = (() => {
 
   const select = (rows, product) => {
     const available = rows.filter(row => eligible(row, product.itemId));
+    const verified = available.filter(row => row.deliveryGroup === product.itemId ||
+      row.deliveryGroup?.endsWith('-' + product.itemId));
+    if (verified.length) {
+      const group = verified[0].deliveryGroup;
+      return { exact: true, rows: verified.filter(row => row.deliveryGroup === group).slice(0, 6) };
+    }
     const exact = available.filter(row => row.bound === product.itemId || (!row.selectedMatch &&
       (row.group === product.itemId || (row.ids.includes(product.itemId) && row.group?.endsWith('-' + product.itemId)))));
     if (exact.length) {
@@ -244,7 +250,7 @@ if (typeof module !== 'undefined') {
 }
 
 // Keep manual source confirmation on the same page. Selections apply to this edit only.
-async function cutForProduct(result, current, show, ready, savedTask, browseOnly = false) {
+async function cutForProduct(result, current, show, ready, savedTask, browseOnly = false, inventoryData) {
   const panel = el('cutPanel');
   const preview = el('cutPreview');
   const search = el('findSources');
@@ -268,7 +274,10 @@ async function cutForProduct(result, current, show, ready, savedTask, browseOnly
   const update = () => {
     browse.disabled = cutting;
     confirm.disabled = cutting || !selected.size;
-    confirm.textContent = selected.size ? '用所选 ' + selected.size + ' 条原片试剪' : '用所选原片试剪';
+    const batch = [...selected.values()];
+    const formal = !result.localOnly && batch.length && batch[0].deliveryGroup &&
+      batch.every(row => row.deliveryGroup === batch[0].deliveryGroup);
+    confirm.textContent = formal ? '剪辑并在核对通过后自动填入' : selected.size ? '用所选 ' + selected.size + ' 条原片试剪' : '用所选原片试剪';
   };
   const renderSources = (rows, offset = 0) => {
     choices.replaceChildren();
@@ -382,8 +391,8 @@ async function cutForProduct(result, current, show, ready, savedTask, browseOnly
     choices.inert = true;
     update();
     try {
-      if (!selection.restoring && !selection.mainOnly) {
-        if (!selection.exact && !selection.specified && data.products[result.itemId]) {
+      if (!selection.restoring && !selection.exact) {
+        if (!selection.specified && data.products[result.itemId]) {
           report('正在核对预生产库存…');
           const path = '/assist/stock/' + result.itemId + '?' + new URLSearchParams({ shop: data.shop });
           const offer = await assistCut.request(path);
@@ -403,7 +412,7 @@ async function cutForProduct(result, current, show, ready, savedTask, browseOnly
         }
         report('正在核对商品主体、镜头动作和搭配场景…');
         const proof = await assistCut.request('/assist/combinations', {
-          item: result.itemId, sources: selection.exact || selection.specified ? selection.rows.map(row => row.id) : [],
+          item: result.itemId, sources: selection.specified ? selection.rows.map(row => row.id) : [],
         });
         if (!current()) {
           return;
@@ -414,17 +423,7 @@ async function cutForProduct(result, current, show, ready, savedTask, browseOnly
           }
           el('matchCount').textContent = proof.supportCount ? '1 条搭配试剪' : '1 条原片试剪';
           video('/assist/combinations/' + result.itemId + '?version=' + proof.sha);
-          if (selection.exact) {
-            const mainOnly = el('mainOnly');
-            mainOnly.hidden = false;
-            mainOnly.textContent = '仅用同款原片，按原设置剪辑';
-            mainOnly.onclick = () => {
-              if (!cutting && current()) {
-                void run({ ...selection, mainOnly: true });
-              }
-            };
-          }
-          report(proof.note);
+          report(proof.note + (result.localOnly ? '' : ' 本次没有通过同款核对的正式剪辑来源，试片不会自动填入。'));
           return;
         }
         if (!selection.rows.length && data.reusable) {
@@ -436,6 +435,9 @@ async function cutForProduct(result, current, show, ready, savedTask, browseOnly
             (choices.childElementCount ? '可核对下方候选原片。' : ''), true);
           return;
         }
+      }
+      if (selection.exact && !selection.restoring) {
+        report('已核对同款，正在剪辑，初检通过后自动填入。');
       }
       const movie = savedTask && selection.restoring ?
         await assistCut.follow(savedTask, report, current) :
@@ -477,7 +479,7 @@ async function cutForProduct(result, current, show, ready, savedTask, browseOnly
   };
   report('正在从素材库查找同款原片…');
   try {
-    data = await assistCut.inventory(result);
+    data = inventoryData || await assistCut.inventory(result);
     if (!current()) {
       return;
     }
@@ -513,7 +515,8 @@ async function cutForProduct(result, current, show, ready, savedTask, browseOnly
       }
       const batch = [...selected.values()];
       el('chooseSources').open = false;
-      await run({ rows: batch, exact: false, specified: true });
+      const checked = assistCut.select(batch, result);
+      await run({ rows: batch, exact: checked.exact && checked.rows.length === batch.length, specified: true });
     };
     if (browseOnly) {
       el('chooseSources').open = true;

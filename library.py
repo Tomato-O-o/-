@@ -1,4 +1,6 @@
 """Per-PC media catalog. Original files are never changed or removed."""
+from contextvars import ContextVar
+from contextlib import contextmanager
 import hashlib
 import json
 import re
@@ -328,6 +330,23 @@ def product_group(item):
     return item.get('confirmedItemId','')
 
 
+_edit_scope = ContextVar('edit_scope', default=None)
+
+
+@contextmanager
+def delivery_scope():
+    state = {}
+    token = _edit_scope.set(state)
+    try:
+        yield state
+    finally:
+        _edit_scope.reset(token)
+
+
+def delivery_evidence(key):
+    return (_edit_scope.get() or {}).get(key)
+
+
 def editing_group(item, goal=''):
     """Resolve a fresh local confirmation for rendering, source checks and handoff."""
     import material_match
@@ -335,6 +354,9 @@ def editing_group(item, goal=''):
     key = item.get('id')
     if key in held:
         return ''
+    evidence = delivery_evidence(key)
+    if evidence and not product_group(item) and not linked.get(key):
+        return evidence['item']
     if intent.item_target(goal):
         return linked.get(key, '')
     return product_group(item) or linked.get(key, '')

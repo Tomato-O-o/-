@@ -151,3 +151,33 @@ test('a legacy timeout gives a recovery step without retrying the job', async t 
   });
   assert.equal(submits, 1);
 });
+
+test('per-edit evidence takes priority without promoting trial rows or mixing groups', () => {
+  const trial = { ...base, selectedMatch: { itemId, strong: true, tier: '高优候选' } };
+  const approved = { ...trial, deliveryGroup: itemId };
+  const foreign = { ...trial, deliveryGroup: 'other' };
+  const otherGroup = { ...trial, deliveryGroup: '另一组-' + itemId };
+  assert.deepEqual(select([trial, foreign, approved, otherGroup], product), { exact: true, rows: [approved] });
+  assert.equal(select([trial, foreign, { ...approved, usage: '' }], product).exact, false);
+});
+
+test('publisher distinguishes empty form, prior product and unsaved work', t => {
+  const { inspectForm } = require('./form.cjs');
+  const data = new Map();
+  global.document = {
+    documentElement: { dataset: {} }, body: { innerText: '关联商品 添加商品' },
+    querySelectorAll: selector => data.get(selector.split(',')[0]) || [],
+  };
+  t.after(() => { delete global.document; });
+  assert.deepEqual(inspectForm(), { ready: true, dirty: false, occupied: false });
+  const node = { innerText: '1/6', getClientRects: () => [1] };
+  data.set('span', [node]);
+  assert.equal(inspectForm().occupied, true);
+  data.set('input:not([type])', [{ ...node, value: '保留草稿' }]);
+  assert.equal(inspectForm().dirty, true);
+  data.clear();
+  document.documentElement.dataset.jxUpload = 'pending';
+  assert.equal(inspectForm().dirty, true);
+  data.set('[role=dialog]', [node]);
+  assert.equal(inspectForm().ready, false);
+});

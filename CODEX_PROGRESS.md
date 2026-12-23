@@ -25,7 +25,7 @@
 
 ## 3. 本次计划/已修改的文件与模块，以及是否影响其他联动逻辑
 
-第二阶段改 related_preview、app、material_match、library、quality、guanghe_stage 的资格传递与重核，联查自动剪辑、桌面匹配与填入。已有有效同款或经全店严格核对的唯一自动匹配方可生成正式剪辑，不新增永久绑定。改 web/assist*.js、desktop/main.cjs 及表单辅助与测试。优先正式剪辑、初检通过后走原自动填入。更换商品先换干净表单，清理旧任务展示，保护手工内容，防迟到响应。
+第二阶段已改 related_preview、app、material_match、library、quality、guanghe_stage 的资格传递与重核，联查自动剪辑、桌面匹配与填入。已有有效同款或经全店严格核对的唯一自动匹配方可生成正式剪辑，不新增永久绑定。改 web/assist*.js、desktop/main.cjs 及表单辅助与测试。优先正式剪辑、初检通过后走原自动填入。更换商品先换干净表单，清理旧任务展示，保护手工内容，防迟到响应。
 
 ## 4. 明确没有修改或暂缓的部分（如有风险必须写出）
 
@@ -33,8 +33,8 @@
 
 ## 5. 自测结果（跑了什么命令、通过或报错了什么）
 
-阶段一 0db17a5 已推送。只读核对 picker、组合试片、fill_offer、桌面填入令牌和表单入口。
+python -m unittest test_material_match test_related_preview test_guanghe_stage test_sku_match -v 40/40，node --test 全套最终 80/80，离线 Chromium 4/4。中途 Node 1 项计数器回归及四次驱动等待超时已修复，未跳过。详见报告 §15。
 
 ## 6. 下一步计划
 
-离线验证正式优先、试片隔离、换品清理及失败保护。推送后登记全流程字幕。
+登记并重构全流程智能字幕，随后单独打包安装。

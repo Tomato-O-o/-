@@ -49,6 +49,8 @@ def identify(sources, inputs):
         s['licensed']=bool(licensed and not s.get('conflict'))
         if group:
             s['sku']=group
+            if evidence := library.delivery_evidence(key):
+                s['editEvidence']=evidence
         if s['licensed']:
             s['usage']=licensed
         if s['from']=='生成':

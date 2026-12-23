@@ -46,6 +46,9 @@ function startProductAssist(browserApi, navigate, supportsPicker, generatedFill)
     el('cutPreview').removeAttribute('src');
     el('cutPreview').hidden = true;
     el('sourceRows').replaceChildren();
+    el('sourceTerm').value = '';
+    el('sourceHint').textContent = '';
+    el('chooseSources').open = false;
     el('matchCount').textContent = '';
     product.hidden = true;
     product.replaceChildren();
@@ -76,12 +79,22 @@ function startProductAssist(browserApi, navigate, supportsPicker, generatedFill)
       show('请先保存草稿，再换商品。', true);
       return;
     }
+    const replace = supportsPicker && (!product.hidden || Boolean(filledItemId));
+    if (replace) {
+      generation += 1;
+    }
     const turn = generation;
     picker.disabled = true;
+    enabled.disabled = true;
     show('正在打开本店商品…');
     try {
-      const result = await browserApi.action(supportsPicker ? 'picker' : 'read', '');
+      const action = replace ? 'replace-product' : supportsPicker ? 'picker' : 'read';
+      const result = await browserApi.action(action, '');
       if (turn === generation && !busy) {
+        if (result.replaced) {
+          sessionStorage.removeItem('assist-active');
+          reset();
+        }
         show(result.error || '请在右侧选中一件商品，点“确定”。', Boolean(result.error));
       }
     } catch {
@@ -90,6 +103,7 @@ function startProductAssist(browserApi, navigate, supportsPicker, generatedFill)
       }
     } finally {
       picker.disabled = false;
+      enabled.disabled = false;
     }
   };
   el('editor').addEventListener('jianxu-fill-saved', () => {
@@ -108,13 +122,9 @@ function startProductAssist(browserApi, navigate, supportsPicker, generatedFill)
     reset();
   };
   el('assistNext').onclick = async () => {
-    if (!filledItemId || !window.confirm('打开新表单将离开本页，确认上一条已处理？')) {
-      return;
+    if (filledItemId) {
+      await picker.onclick();
     }
-    enabled.disabled = false;
-    enabled.onchange();
-    el('assistNext').hidden = true;
-    await navigate('open');
   };
 
   const choose = async (result, row, turn, button, saved) => {
@@ -257,7 +267,21 @@ function startProductAssist(browserApi, navigate, supportsPicker, generatedFill)
     el('matchCount').textContent = rows.length ? rows.length + ' 条' : '查找中…';
     if (!rows.length) {
       const active = () => generation === turn && !filledItemId && enabled.checked && !el('shopPanel').hidden;
-      if (!savedTask && /^[1-9]\d{7,18}$/.test(result.itemId)) {
+      let inventory;
+      if (!savedTask && !result.localOnly) {
+        try {
+          inventory = await assistCut.inventory(result);
+        } catch (error) {
+          if (active()) {
+            show('查找原片失败。' + error.message, true);
+          }
+          return;
+        }
+        if (!active()) {
+          return;
+        }
+      }
+      if (!savedTask && (!inventory || !assistCut.select(inventory.rows, result).exact) && /^[1-9]\d{7,18}$/.test(result.itemId)) {
         let proof;
         try {
           proof = await assistCut.request('/assist/proof/' + result.itemId);
@@ -278,7 +302,7 @@ function startProductAssist(browserApi, navigate, supportsPicker, generatedFill)
           el('chooseSources').hidden = true;
           el('cutPreview').src = '/assist/proof/' + result.itemId + '?version=' + proof.sha;
           el('cutPreview').hidden = false;
-          show(proof.note);
+          show(proof.note + (result.localOnly ? '' : ' 当前仅有试片，需通过同款核对才能自动填入。'));
           if (proof.relatedItem || result.localOnly) {
             const browse = el('mainOnly');
             browse.hidden = false;
@@ -300,7 +324,7 @@ function startProductAssist(browserApi, navigate, supportsPicker, generatedFill)
             stamp: movie.file.slice(3, 18), issue: movie.info.fillOffer ? '' : '请核对新成片',
             form: movie.info.fillOffer && { ...movie.info.fillOffer, fingerprint: movie.info.fingerprint } }] });
         }
-      }, savedTask);
+      }, savedTask, false, inventory);
       return;
     }
     for (const row of rows) {
@@ -338,9 +362,9 @@ function startProductAssist(browserApi, navigate, supportsPicker, generatedFill)
     const turn = generation;
     let wait = 600;
     try {
-      if (!busy && enabled.checked && !el('shopPanel').hidden && !document.hidden && !saving) {
+      if (!busy && !picker.disabled && enabled.checked && !el('shopPanel').hidden && !document.hidden && !saving) {
         const result = await browserApi.action('watch-product', { filledItemId });
-        if (turn !== generation || busy || !enabled.checked || document.hidden ||
+        if (turn !== generation || busy || picker.disabled || !enabled.checked || document.hidden ||
             el('shopPanel').hidden || result.idle || (filledItemId && result.itemId === filledItemId)) {
           return;
         }

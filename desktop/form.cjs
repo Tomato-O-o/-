@@ -71,7 +71,7 @@ function guardForm(trialItem = '', assist = false) {
   });
 }
 
-async function readShop(command, term, allowCounter = false) {
+async function readShop(command, term, allowCounter = false, requireEmpty = false) {
   const visible = element => Boolean(element?.getClientRects().length);
   const boxes = () => [...document.querySelectorAll('input[role="searchbox"]')].filter(input =>
     input.placeholder === '输入商品关键词或商品ID' && visible(input));
@@ -98,7 +98,7 @@ async function readShop(command, term, allowCounter = false) {
         if (labels.some(label => section.contains(label))) {
           if (!/发布设置|上传视频|立即发布|创作者声明/.test(compact(section))) {
             const count = Number(compact(counter)[0]);
-            if (count === 6 || (!allowCounter && command === 'search')) {
+            if (count === 6 || (!allowCounter && command === 'search') || (requireEmpty && count > 0)) {
               return { error: '右侧已有商品，请先核对“关联商品”中的已选商品。' };
             }
             quota = compact(counter);
@@ -222,4 +222,22 @@ async function readShop(command, term, allowCounter = false) {
   return { error: '未确认到精确匹配。请核对右侧商品列表，再读取当前页。' };
 }
 
-module.exports = { guardForm, readShop };
+// Runs in the publisher frame. Return flags only, never the contents of a draft.
+function inspectForm() {
+  const visible = node => node.getClientRects().length > 0;
+  const nodes = selector => [...document.querySelectorAll(selector)];
+  const body = (document.body?.innerText || '').replace(/\s/g, '');
+  const editing = nodes('input:not([type]),input[type=text],textarea,[contenteditable=true]')
+    .some(node => visible(node) && (node.value || node.innerText || '').trim());
+  const media = nodes('input[type=file]').some(node => node.files?.length) ||
+    nodes('video').some(node => visible(node) && (node.src || node.currentSrc || node.poster)) ||
+    Boolean(document.documentElement.dataset.jxUpload);
+  const modal = nodes('[role=dialog],.next-dialog').some(visible);
+  const counts = nodes('span,div,p,i').filter(node => visible(node) &&
+    /^[0-6]\/6$/.test((node.innerText || '').replace(/\s/g, '')));
+  const occupied = counts.some(node => !node.innerText.trim().startsWith('0'));
+  const ready = body.includes('关联商品') && (counts.length > 0 || body.includes('添加商品'));
+  return { ready: ready && !modal, occupied, dirty: Boolean(editing || media || /上传中|上传成功|重新上传/.test(body)) };
+}
+
+module.exports = { guardForm, readShop, inspectForm };

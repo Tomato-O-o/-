@@ -163,6 +163,7 @@ def inspect_movie(path):
     groups = set()
     material_ids = set()
     evidence = []
+    checked = {}
     imported = bool(sources) and library.imports_authorized()
     for src in sources:
         key = src.get('libraryId') or src.get('assetId')
@@ -176,6 +177,20 @@ def inspect_movie(path):
                 current = library.entry(key)
                 imported = imported and current.get('video') is True and library.licensed(current)
                 live = library.editing_group(current)
+                proof = src.get('editEvidence')
+                if proof:
+                    import material_match
+                    identity = (key, group, proof.get('shop'), proof.get('name'))
+                    if not group or proof.get('item') != group or not all(identity):
+                        problems.append('缺少本次剪辑的商品核对记录')
+                    else:
+                        if identity not in checked:
+                            checked[identity] = material_match.delivery_groups(
+                                [current], group, proof['shop'], proof['name']).get(key)
+                        if checked[identity] != group or (live and live != group):
+                            problems.append('本次剪辑的商品资格已变化，请重新选品')
+                        else:
+                            live = group
                 if not library.licensed(current) or not library.source(key).is_file():
                     problems.append('素材已限制使用或原件不可读')
                 if group and live != group:

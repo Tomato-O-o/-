@@ -8,7 +8,7 @@ const {
   editorWindow, materialWindow, reviewWindow, localOrigin: defaultOrigin, publisher, login, home, browserAgent, allowed,
   isStage, isForm, isPublisher, candidates,
 } = require('./policy.cjs');
-const { guardForm, readShop } = require('./form.cjs');
+const { guardForm, readShop, inspectForm } = require('./form.cjs');
 const { readPlan, runTrial } = require('./trial.cjs');
 const { keepSession } = require('./keep-session.cjs');
 const { shopProfile, partition } = require('./shop-profile.cjs');
@@ -390,6 +390,64 @@ async function action(event, op, term) {
   }
   if (running) {
     return { error: '视频处理中，请勿切换页面或重复操作。' };
+  }
+  if (op === 'replace-product') {
+    const old = previewFrame;
+    const remote = pane.webContents;
+    if (!assist || !active || !win.isVisible() || searching || !old || old.detached ||
+        !isPublisher(remote.getURL()) || !isForm(old.url)) {
+      return { error: '请等待光合发视频页就绪后再换商品。' };
+    }
+    const inspect = frame => frame.executeJavaScript('(' + inspectForm.toString() + ')()');
+    running = true;
+    let replaced = false;
+    try {
+      const state = await inspect(old);
+      if (!state.ready) {
+        return { error: '请先关闭右侧弹窗，确认发视频页已就绪。' };
+      }
+      if (state.dirty) {
+        const choice = await dialog.showMessageBox(win, {
+          type: 'question', buttons: ['保留当前页', '换商品'], defaultId: 0, cancelId: 0,
+          message: '当前表单有视频或未保存内容。确认已处理，离开并更换商品？',
+        });
+        if (choice.response !== 1) {
+          return { error: '已保留当前表单。' };
+        }
+      }
+      if (old !== previewFrame || old.detached || !active || !isPublisher(remote.getURL()) ||
+          !isForm(old.url) || (!state.dirty && (await inspect(old)).dirty)) {
+        return { error: '页面已变化，请核对后重试。' };
+      }
+      pendingProduct = undefined;
+      previewFrame = undefined;
+      replaced = true;
+      openPortal('open');
+      for (let attempt = 0; attempt < 80; attempt += 1) {
+        await new Promise(resolve => setTimeout(resolve, 250));
+        const next = previewFrame;
+        if (!active || !win.isVisible()) {
+          break;
+        }
+        if (!next || next.detached || !isPublisher(remote.getURL()) || !isForm(next.url)) {
+          continue;
+        }
+        const clean = await inspect(next);
+        if (!clean.ready) {
+          continue;
+        }
+        if (clean.occupied || clean.dirty) {
+          return { replaced, error: '光合恢复了旧表单，请先处理旧内容，未追加商品。' };
+        }
+        const result = await next.executeJavaScript('(' + readShop.toString() + ')("picker","",false,true)');
+        return { replaced, error: result?.error };
+      }
+      return { replaced, error: '新表单尚未就绪，请检查网络和登录后重试。' };
+    } catch {
+      return { replaced, error: '未能确认新表单，请核对右侧页面再选品。' };
+    } finally {
+      running = false;
+    }
   }
   if (op === 'watch-product' || op === 'fill-product') {
     const frame = previewFrame;

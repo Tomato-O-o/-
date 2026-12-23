@@ -99,6 +99,43 @@ class MaterialTest(unittest.TestCase):
         self.assertEqual(self.client.get('/jobs/'+key).json(),dict(state='failed',message='选镜失败'))
         self.assertFalse(args[3].exists())
 
+    def test_edit_only_match_rechecked_and_never_bound(self):
+        import numpy as np
+        import sku_images
+        import quality
+        from test_sku_match import distinct_views, independent_pair
+        from hashlib import sha256
+
+        self.key = self.row['id'] = sha256(b'1234').hexdigest()
+        self.fixture()
+        self._sample_root = self.root
+        distinct_views(self, self.row)
+        self.row.update(canonical_product='纸皮核桃', canonical_source='OCR',
+                        _visualProduct='纸皮核桃', product_form='带壳', tags='已授权')
+        vec = np.eye(1, 768)[0]
+        self.enterContext(patch.object(sku_images, 'load', return_value=vec))
+        self.enterContext(patch.object(sku_images, 'views', return_value={}))
+        self.enterContext(patch.object(sku_images, 'frames', return_value=independent_pair(vec)))
+        self.assertEqual(match.delivery_groups([self.row], self.code), {self.key: self.code})
+        self.assertFalse(match.delivery_groups([self.row], self.code, '乙'))
+        with patch.dict(self.row, previewOnly=True):
+            self.assertFalse(match.delivery_groups([self.row], self.code))
+        with library.delivery_scope() as state:
+            state[self.key] = dict(item=self.code, shop='甲', name=self.item['name'])
+            source = {'slot': 0, 'from': '素材库'}
+            quality.identify([source], [library.directory(self.key)/'media.mp4'])
+            self.assertEqual(source['sku'], self.code)
+            self.assertEqual(source['editEvidence'], state[self.key])
+            with ThreadPoolExecutor(1) as pool:
+                self.assertFalse(pool.submit(library.editing_group, self.row).result())
+        self.assertFalse(library.editing_group(self.row))
+        self.search(version=1, items=[self.item, dict(self.item, id='1046008697381')])
+        self.assertFalse(match.delivery_groups([self.row], self.code))
+        self.assertEqual(self.row['tags'], '已授权')
+        with review.database() as db:
+            self.assertEqual(db.execute('select count(*) from material_audit').fetchone()[0], 0)
+            self.assertEqual(db.execute('select count(*) from material_match').fetchone()[0], 0)
+
     def test_snapshot_identity_and_licence(self):
         self.fixture()
         for name in ['核桃.mp4', '核桃_1046008697380.mp4', '核桃_SKUID-1046008697380.mp4']:
