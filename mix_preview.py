@@ -15,7 +15,7 @@ from p1 import base as b
 from p1 import service
 
 HOME = b.HOME / "自动搭配"
-RULE = "mix-5"
+RULE = "mix-6"
 
 
 def current(item):

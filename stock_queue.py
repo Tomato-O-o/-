@@ -192,7 +192,10 @@ def verify(shop, term, receipt):
     path, parts = planner.authorized(term, receipt["source"])
     shots = {s["e"]["id"]: s for s in parts}
     cursor = 0
-    for part in receipt["plan"]:
+    import editorial
+    events = [shots[part["event"]]["e"] for part in receipt["plan"]]
+    captions = editorial.event_script(term, events, [part["shot"][2] for part in receipt["plan"]])
+    for part, expected in zip(receipt["plan"], captions, strict=True):
         prev = shots[part["event"]]
         key, start, seconds, top, bottom, text = part["shot"]
         lo = round(start * 1000)
@@ -203,7 +206,7 @@ def verify(shop, term, receipt):
             or not any(a <= lo < hi <= z for a, z in prev["e"]["safe"])
             or part["frame"] != cursor
             or part["frames"] != round(seconds * 30)
-            or text not in ("", term, prev["step"][1])
+            or text != expected
             or not (0 <= top < bottom <= 1 and bottom - top >= 0.55)
         ):
             raise ValueError("原片或分镜版本变化")

@@ -401,14 +401,12 @@ def timeline(main, extra, term):
     support = sum(s["units"] for s in order if s["role"] != "主片")
     if support * 100 > total * 35:
         return []
+    import editorial
+    captions = editorial.event_script(term, [s["e"] for s in order],
+                                      [s["units"] / 10 for s in order], [s["role"] for s in order])
     shots = []
-    for i, s in enumerate(order):
+    for caption, s in zip(captions, order, strict=True):
         e = s["e"]
-        caption = (
-            "搭配示意·" + s["role"] if s["role"] != "主片" else (term if i == 0 else "")
-        )
-        if len(caption) * 1.6 > s["units"]:
-            caption = "搭配示意" if s["role"] != "主片" else ""
         shots.append(
             {
                 "event": e["id"],

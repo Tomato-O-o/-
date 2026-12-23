@@ -188,6 +188,37 @@ class EditorialTest(unittest.TestCase):
         self.assertEqual(editorial.script([],name,1),[])
         self.assertEqual(editorial.script([{}],name,0),[''])
 
+    def test_story_uses_visible_events_and_keeps_pairings_distinct(self):
+        events = [
+            dict(actions=['展示'], ocr='下单包邮', speech='限时'),
+            dict(actions=['掰开'], objects=['果肉']),
+            dict(actions=['掰开']), dict(actions=['倒茶'], objects=['茶汤']),
+            dict(actions=['展示']),
+        ]
+        for name in ('果脯', '点心'):
+            lines = editorial.event_script(name, events, [1.3, 1.7, 1.6, 1.7, 1.7], ['主片']*3+['配饮','主片'])
+            self.assertIn(name, lines[0])
+            self.assertIn('掰开', lines[1])
+            self.assertFalse(lines[2])
+            self.assertIn('搭配示意', lines[3])
+            self.assertIn('茶', lines[4])
+            self.assertNotRegex(''.join(lines), '下单|限时|包邮')
+        short = editorial.event_script('样品', events, [1]*5, ['主片']*3+['配饮','主片'])
+        self.assertEqual(short[3], '搭配示意')
+        self.assertNotIn('？', ''.join(short))
+        self.assertTrue(all(len(t)*.16+.2 <= 1 for t in short))
+        unknown = editorial.event_script('样品', [dict(actions=['疑似掰开']), {}, {}], [2]*3)
+        self.assertEqual(unknown, ['样品', '', ''])
+
+    def test_interior_question_depends_on_an_actual_answer(self):
+        rows = [dict(proof={'focus':'样品'}, length=2, confirmedActions=a)
+                for a in ([], ['掰开'], [])]
+        lines = editorial.script(rows,'样品',0)
+        self.assertIn('？', lines[0])
+        self.assertIn('掰开', lines[1])
+        rows[1]['overlay'] = True
+        self.assertNotIn('？', ''.join(editorial.script(rows,'样品',0)))
+
     def test_budget_preserves_opt_out_and_manual_script(self):
         import autocut
         from planner import Edit, Shot, boundaries, FPS

@@ -45,6 +45,22 @@ class QueueTests(unittest.TestCase):
             db.execute("create table shop_search(shop text)")
         q.init("店")
 
+    def test_verify_rebuilds_caption_from_current_events(self):
+        import editorial
+        events = [dict(id=str(i), actions=[a], safe=[[0, 6000]])
+                  for i, a in enumerate(['展示', '切开', '装盘'])]
+        lines = editorial.event_script('点心', events, [2]*3)
+        self.assertIn('切开', lines[1])
+        parts = [dict(e=e, stamp='v') for e in events]
+        receipt = dict(source={'key': 'k'}, plan=[
+            dict(event=e['id'], stamp='v', frame=i*60, frames=60,
+                 shot=['k', i*2, 2, 0, 1, lines[i]]) for i, e in enumerate(events)])
+        with patch.object(plan, 'authorized', return_value=('clip', parts)):
+            self.assertEqual(q.verify('店', '点心', receipt), ('clip', 180))
+            receipt['plan'][1]['shot'][-1] = '未经核实的卖点'
+            with self.assertRaises(ValueError):
+                q.verify('店', '点心', receipt)
+
     def test_concurrency_and_resume(self):
         q.refresh("店", sources(6))
         self.assertIsNone(q.claim("店"))

@@ -14,7 +14,7 @@ from p0_mvp.vectors import unit
 from p1 import base as b
 from p1 import service
 
-RULE = "local-stock-1"
+RULE = "local-stock-2"
 SKIP = re.compile(
     "吃|试食|送嘴|口播|介绍|讲解|缩略图|商标|品牌|图标|人像|罐装|瓶装|店名|店铺|卡通|模特|Logo|二维码|封面|价格|功效|赠品|抢购|视频号|水印|师傅|小黄车",
     re.IGNORECASE,
@@ -257,14 +257,13 @@ def plan(term, parts, cancel=lambda: False):
         if longest["units"] <= 10:
             return []
         longest["units"] -= 1
+    import editorial
+    captions = editorial.event_script(term, [s["e"] for s in chosen], [s["units"] / 10 for s in chosen])
     result = []
     cursor = 0
-    for i, s in enumerate(chosen):
+    for caption, s in zip(captions, chosen, strict=True):
         e = s["e"]
         label = s["step"][1]
-        caption = term if i == 0 else (label if label != "外观" else "")
-        if len(caption) * 1.6 > s["units"]:
-            caption = ""
         result.append(
             {
                 "event": e["id"],

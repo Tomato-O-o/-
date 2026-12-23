@@ -424,6 +424,126 @@ def caption_allowed(row, line, goal):
     return len(line) * .16 + .2 <= min(available, row.get('captionSeconds', available))
 
 
+# Only use labels from accepted visual events. Never turn transcript or OCR into claims.
+EVENT_ACTIONS = (
+    ('切面|断面|展示内侧', '切面展示'), ('剥壳', '剥壳'), ('切片', '切片'),
+    ('切段|切块|切开', '切开'), ('拉伸|拉扯', '拉开'), ('煸炒|翻炒|拌炒', '翻炒'),
+    ('煮沸', '煮沸'), ('炖煮|焖煮', '炖煮'), ('捞出', '捞出'), ('盛入碗', '装碗'),
+    ('摆盘|装盘|盛盘|盛菜', '装盘'), ('浇料汁|淋汁', '淋汁'), ('夹取', '夹起'),
+    ('清洗|洗净', '清洗'), ('去皮|削皮', '去皮'), ('浸泡|泡发', '浸泡'),
+    ('铺晒|晾晒', '晾晒'), ('手持|手捏|托举', '手持展示'),
+)
+EVENT_LINES = {
+    '剥壳': '剥去外壳', '拉开': '拉开看里面', '捞出': '捞出来', '装盘': '盛出来，装盘',
+    '淋汁': '淋上料汁', '清洗': '先洗一洗', '浸泡': '放进去泡一泡', '去皮': '削去外皮',
+    '晾晒': '摊开晾晒', '煮沸': '锅里沸腾了', '炖煮': '在锅里慢慢煮', '成品': '可以上桌了',
+}
+
+
+def event_rows(events, seconds, roles):
+    rows = []
+    for e, duration, role in zip(events, seconds, roles, strict=True):
+        acts = []
+        for label in e.get('actions', []):
+            if re.search('未见|没有|无法|疑似|可能|不确定|未确认|并非', label):
+                continue
+            action = ACTIONS.get(label) or next((a for pattern, a in EVENT_ACTIONS
+                                                if re.search(pattern, label)), '')
+            if action and action != '试吃' and action not in acts:
+                acts.append(action)
+        rows.append(dict(confirmedActions=acts, objects=e.get('objects', []), role=role, eventShot=True,
+                         length=duration, captionSeconds=duration))
+    return rows
+
+
+def narrative(rows, name, goal, lines):
+    """Preserve the director's factual lines, then connect actions, details and pairing."""
+    used = set(filter(bool, lines))
+
+    def say(i, *options):
+        if lines[i]:
+            return False
+        for line in options:
+            if line and line not in used and len(line) <= 16 and caption_allowed(rows[i], line, goal):
+                lines[i] = line
+                used.add(line)
+                return True
+        return False
+
+    main = []
+    pairs = []
+    for i, row in enumerate(rows):
+        role = row.get('role', '主片') if row.get('eventShot') else '主片'
+        if role == '主片':
+            main.append(i)
+            continue
+        # An illustration must be identified even when the shot is too short for detail.
+        objects = set(row.get('objects', []))
+        drink = next((word for word in ('茶', '咖啡', '牛奶')
+                      if objects & {word, word + '汤', word + '水', word + '液'}), '')
+        detail = {'配饮': '来杯' + drink if drink else '配杯饮品', '茶点': '配点茶点',
+                  '冲泡': '倒入热水', '备菜': '切点配菜', '佐餐': '配道菜',
+                  '备料': '准备配料', '使用': '日常用法'}.get(role, '')
+        if role == '佐餐':
+            side = next((food for food in ('米饭', '面条', '饺子', '米粉') if food in objects), '')
+            if side:
+                detail = '配' + side
+        if not say(i, '搭配示意·' + detail if detail else '', '搭配示意'):
+            lines[i] = '搭配示意'
+        if role == '配饮' and drink and drink in lines[i]:
+            pairs.append((i, drink))
+    if not main:
+        return lines
+
+    first, last = main[0], main[-1]
+    actions = {i: rows[i].get('confirmedActions', []) for i in main}
+    reveals = [i for i in main[1:] if any(a in INTERIOR for a in actions[i])]
+    if reveals and lines[first] == name:
+        lines[first] = ''
+        used.discard(name)
+    if pairs and first < pairs[0][0] < last:
+        drink = pairs[0][1]
+        say(first, name + '配什么喝？', name + '配啥？', name)
+        say(last, '一口' + name + '，一口' + drink, '再喝一口' + drink)
+    elif reveals:
+        say(first, name + '里面什么样？', name)
+    if not lines[first] and rows[first].get('eventShot'):
+        intro = next((verb + name for act, verb in [('舀起','舀一勺'), ('夹起','夹起'), ('切开','切开')]
+                      if act in actions[first]), '')
+        say(first, intro, name)
+
+    seen_actions = set()
+    for i in main:
+        if lines[i]:
+            seen_actions.update(a for a in actions[i] if a[:1] in lines[i])
+            continue
+        if not rows[i].get('eventShot') and (not any(lines[:i]) or i == first):
+            continue
+        for act in actions[i]:
+            if act in seen_actions or (act == '试吃' and not rows[i].get('verified')):
+                continue
+            choices = []
+            if act in INTERIOR:
+                if '果肉' in rows[i].get('objects', []):
+                    choices.append(act + '，看看果肉')
+                choices.append('切片看厚薄' if act == '切片' else act + '看里面')
+            if act == '搅拌' and '倒入' in seen_actions:
+                choices.append('倒好再搅匀')
+            choices.extend([ACTION_LINES.get(act), EVENT_LINES.get(act)])
+            if say(i, *choices):
+                seen_actions.add(act)
+                break
+    # The next cut can be discarded by the reading-time or overlay checks.
+    if lines[first].endswith('里面什么样？') and not any(any(a in lines[i] for a in INTERIOR) for i in reveals):
+        lines[first] = name if caption_allowed(rows[first], name, goal) else ''
+    return lines
+
+
+def event_script(term, events, seconds, roles=None):
+    rows = event_rows(events, seconds, roles if roles is not None else ['主片'] * len(events))
+    return narrative(rows, term, term, [''] * len(rows))
+
+
 def scene_lines(rows, name, topic, variant, goal):
     lines = [''] * len(rows)
     used = set()
@@ -452,6 +572,7 @@ def scene_lines(rows, name, topic, variant, goal):
         any(cue + staples[obj] in name for cue in ('拌','配','蘸')) or
         rows[i].get('verified'))]
     granular = sum('干货' in r.get('description', '') for r in rows) >= 2
+    closeups = [i for i,r in enumerate(rows) if DETAIL.search(r.get('description',''))]
     if meals:
         opening = f'{name}怎么吃'
     elif granular:
@@ -472,7 +593,7 @@ def scene_lines(rows, name, topic, variant, goal):
     if meals and any(i > first for i,_ in meals):
         for i, obj in meals:
             bowl = '碗' in rows[i].get('objects',[]) and obj in ('米饭','面条','米粉')
-            if i > first and put(i, 'meal', f'配一碗{obj}' if bowl else f'搭配{obj}', f'配{obj}'):
+            if i > first and put(i, 'meal', f'来一碗{obj}' if bowl else f'搭配{obj}', f'配{obj}'):
                 opening += '？'
                 break
     meal_index = next((i for i,line in enumerate(lines) if line), None)
@@ -482,6 +603,8 @@ def scene_lines(rows, name, topic, variant, goal):
             used.add('舀起')
         elif DETAIL.search(rows[first].get('description','')):
             opening = (f'近看{name}的表面', f'{name}的纹理，凑近看')[variant % 2]
+            if len(closeups) >= 3 and any('手指' in rows[i].get('description','') for i in closeups):
+                opening = f'{name}有多厚，别只看正面'
         else:
             opening = name
     put(first, 'opening', opening, name)
@@ -490,6 +613,8 @@ def scene_lines(rows, name, topic, variant, goal):
         if i <= first or lines[i] or sum(map(bool,lines)) >= 5:
             continue
         if meal_index is not None and i < meal_index:
+            if '筷子' in row.get('objects', []) and '筷子' in row.get('description',''):
+                put(i, 'prep', '备好一双筷子')
             continue
         acts = row.get('confirmedActions', [])
         for act in acts:
@@ -511,24 +636,28 @@ def scene_lines(rows, name, topic, variant, goal):
             if 'outside' not in used and i < len(rows)//2:
                 put(i, 'outside', '先看外层的颜色', '看外层')
             elif i >= len(rows)//2:
-                put(i, 'inside', '再看里外的颜色差别' if 'outside' in used else '对比里外的颜色', '里外对比')
+                put(i, 'inside', '再比比里外的颜色' if 'outside' in used else '对比里外的颜色', '里外对比')
         elif granular and detail:
             if 'size' not in used:
-                put(i, 'size', '大小匀不匀，放一起比', '比一比大小')
+                put(i, 'size', '摊开比比大小', '比比大小')
             else:
-                put(i, 'edge', '再找找有没有碎粒', '留意碎粒')
+                put(i, 'edge', '再留意有没有碎粒', '留意碎粒')
         elif '手指' in desc and ('手部' in row.get('objects', []) or row.get('verified')):
             put(i, '手持展示', '和手指比比大小', '对比大小')
         elif '手指' in desc and not acts and '舀起' not in used:
-            put(i, 'edge', '沿着边缘看厚薄', '看边缘')
+            put(i, 'edge', '从边缘看厚薄', '看边缘')
         elif '搅拌' in acts and '搅拌' in used:
-            put(i, 'texture', '搅开后再看稀稠')
+            put(i, 'texture', '搅匀了，再看稀稠')
+        elif '多个主体同框' in desc and len(closeups) >= 3:
+            put(i, 'group', '放在一起对比', '放一起比')
         elif '整体外观' in desc and any(DETAIL.search(r.get('description','')) for r in rows[:i]):
-            put(i, 'shape', '再看整体的形状', '看整体形状')
+            put(i, 'shape', '再看整体的形状', '再看轮廓')
         elif detail and topic != '烹饪变化' and '舀起' not in used:
             put(i, 'detail', '细看表面的纹理', '看纹理')
         elif '成品' in desc and 'meal' in used and i > meals[0][0]:
-            put(i, 'plate', '这一碗就齐了', '上桌了')
+            put(i, 'plate', '这一碗就齐了', '开饭了')
+    if '别只看正面' in lines[first] and 'edge' not in used:
+        lines[first] = name
     return lines
 
 
@@ -557,7 +686,7 @@ def script(rows,goal,variant):
             if center < len(rows)-2:
                 text[-1] = '溏心和实心，差在这里'
     else:
-        text = scene_lines(rows,name,topic,variant,goal)
+        text = narrative(rows, name, goal, scene_lines(rows,name,topic,variant,goal))
     seen = set()
     for i,line in enumerate(text):
         if line in seen or not caption_allowed(rows[i],line,goal):
