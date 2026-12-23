@@ -1,6 +1,7 @@
 'use strict';
 
 import { forgetUpload, loadUpload, saveUpload, withUploadLock } from './material-journal.js';
+import { classify, currentProgress, queues, recentWindow, splitClips } from './material-triage.js';
 
 function create(tag, className, text) {
   const node = document.createElement(tag);
@@ -41,21 +42,22 @@ export function mountReview(root) {
   const el = id => root.getElementById(id);
   const text = (id, value) => { el(id).textContent = value; };
   const size = 30;
-  const order = ['待补证', '候选不符', 'AI 复核绑定', '待复核', '编号未命中', '编号冲突', '需重审',
-    '仅相关', '待补查', '缺品名', '原件异常', '暂缓', '已解除', '自动绑定', '人工绑定'];
-  function displayState(item) {
-    if (item.last?.actorType !== 'AI') {
-      return item.state;
-    }
-    if (item.state === '人工绑定') {
-      return 'AI 复核绑定';
-    }
-    return item.state === '暂缓' ? item.last.evidence.verdict : item.state;
-  }
+  const order = [
+    '待补证', '候选不符', 'AI 复核绑定', '待复核', '商品冲突', '编号未命中', '编号冲突', '需重审',
+    '仅相关', '待补查', '有文字待核品名', '看画面核品名', '缺品名', '原件异常', '识别失败', '状态待核', '暂缓', '已解除',
+    '自动绑定', '人工绑定', '识别中', '排队中',
+  ];
+  const displayState = item => classify(item).status;
   let data;
   let row;
   let chosen = '';
   let state = '全部';
+  let detailFilter = '';
+  let latest = false;
+  let indexStatus;
+  let progressCheck;
+  let clipVersion = 0;
+  let clipPreference;
   let page = 0;
   let busy = false;
   let allowImport = false;
@@ -104,6 +106,8 @@ export function mountReview(root) {
 
   function toggleRecent(enabled) {
     recent = enabled;
+    latest = false;
+    detailFilter = '';
     text('queueLabel', recent ? '手动导入' : '素材队列');
     el('recent').setAttribute('aria-pressed', String(recent));
     el('recent').textContent = recent ? '返回全部' : '仅看导入';
@@ -114,6 +118,11 @@ export function mountReview(root) {
   }
   el('recent').onclick = () => {
     toggleRecent(!recent);
+    draw();
+  };
+  el('latest').onclick = () => {
+    latest = !latest;
+    page = 0;
     draw();
   };
 
@@ -134,6 +143,7 @@ export function mountReview(root) {
     const reconnect = batch?.items.some(missing);
     const blocked = batch?.items.some(item => item.state === '未发送' && missing(item));
     el('recent').disabled = busy || !data;
+    el('latest').disabled = busy || !data;
     el('sync').disabled = busy;
     el('shop').disabled = busy || !!unsent || !!uncertain;
     el('import').disabled = disabled || !allowImport || !!unsent || !!uncertain || restoring;
@@ -491,21 +501,148 @@ export function mountReview(root) {
         create('small', warning ? 'risk' : '', warning || hit.reason));
       button.disabled = !!row.bound || row.conflict || (row.ids.length > 0 && !row.ids.includes(hit.id));
       button.onclick = () => {
+        if (chosen && chosen !== hit.id) {
+          el('note').value = '';
+        }
         chosen = hit.id;
         el('check').checked = false;
-        el('note').value = '';
         drawProducts();
         controls();
       };
       return button;
     }));
+    el('options').classList.toggle('empty', !hits.length);
     if (!hits.length) {
-      text('options', '暂无候选。可按编号或品名补查缓存，或在光合批量复核中查询本店后重新匹配。');
+      const pending = classify(row).group === '等待识别';
+      let message = '暂无候选。可搜索本店缓存中的商品名称或编号。';
+      if (term) {
+        message = '本店缓存中没有匹配项，试试更短的品名或商品 ID。';
+      } else if (pending) {
+        message = '识别还没完成，暂时没有候选。可先查看「需人工看」中的视频。';
+      }
+      text('options', message);
     }
     const code = row.bound || chosen;
     text('selection', code ? (row.bound ? '已绑定 ' : '拟绑定 ') + code + ' · ' + data.products[code].name :
       '请先选商品，无法确认时可暂缓');
   }
+
+  function jumpTo(time, button) {
+    const video = el('player');
+    video.currentTime = time;
+    video.play().catch(() => notify('请在播放器中继续播放。'));
+    root.querySelector('main button[aria-current]')?.removeAttribute('aria-current');
+    button.setAttribute('aria-current', 'true');
+    video.scrollIntoView({ block: 'nearest' });
+  }
+
+  function samplePoints() {
+    const points = el('samplePoints');
+    points.replaceChildren();
+    if (!row?.video || !row.usage || row.state === '原件异常') {
+      return;
+    }
+    for (const time of row.process?.times || []) {
+      if (Number.isFinite(time) && time >= 0) {
+        const button = create('button', '', `${time.toFixed(1)} 秒`);
+        button.onclick = () => jumpTo(time, button);
+        points.append(button);
+      }
+    }
+    if (points.children.length) {
+      points.prepend(create('small', '', '跳到抽查画面'));
+    }
+  }
+
+  function describeRecognition() {
+    const result = classify(row);
+    const pending = result.group === '等待识别';
+    const title = row.canonical_product || row.category;
+    const subject = title && title !== '待确认' && !pending ? title : '';
+    text('name', row.name);
+    el('name').title = row.name;
+    text('recognitionGroup', pending && indexStatus?.paused
+      && !indexStatus.running ? '识别已暂停' : result.group);
+    el('recognition').dataset.queue = result.group;
+    const source = subject && row.canonical_source;
+    const message = [subject, source].filter(Boolean).join(' · ');
+    text('subject', message || result.status);
+    text('why', [message && result.status, result.reason].filter(Boolean).join(' · '));
+    el('why').classList.toggle('risk', result.group === '需人工看');
+    cleanFlow();
+  }
+
+  function renderClips({ segments, cues }) {
+    const sections = splitClips(segments);
+    sections['口播与文字'] = cues.map(cue => ({
+      start: cue.time, text: `${cue.kind} · ${cue.text}`,
+    }));
+    const names = Object.keys(sections);
+    const tabs = create('div', 'clipTabs', '');
+    const list = create('div', 'clipList', '');
+    text('clipSummary', `待看 ${sections.待看.length} / ${segments.length} 镜`);
+    const select = name => {
+      for (const tab of tabs.children) {
+        tab.setAttribute('aria-pressed', String(tab.dataset.section === name));
+      }
+      const buttons = sections[name].map(clip => {
+        const button = create('button', '', '');
+        const end = Number.isFinite(clip.end) ? `–${clip.end.toFixed(1)}` : '';
+        button.append(create('b', '', `${clip.start.toFixed(1)}${end} 秒`), create('span', '', clip.text));
+        button.onclick = () => jumpTo(clip.start, button);
+        return button;
+      });
+      list.replaceChildren(...buttons);
+      if (!buttons.length) {
+        const empty = segments.length ? '当前分类没有记录。' : '未保存镜头索引，请直接看原片。';
+        list.textContent = name === '口播与文字' ? '暂无可读的口播或画面文字。' : empty;
+      }
+      list.scrollTop = 0;
+    };
+    for (const name of names) {
+      const tab = create('button', '', `${name} ${sections[name].length}`);
+      tab.dataset.section = name;
+      tab.onclick = () => select(name);
+      tabs.append(tab);
+    }
+    const hint = create('small', '', '点击跳到原片核对。标签和文字仅供参考。');
+    el('clipRows').replaceChildren(tabs, hint, list);
+    const preferText = row.state === '缺品名' && cues.length;
+    select(preferText ? '口播与文字' : names.find(name => sections[name].length) || names[0]);
+  }
+
+  async function readClips() {
+    clipVersion += 1;
+    const version = clipVersion;
+    const item = row;
+    const scope = data;
+    const panel = el('clipReview');
+    text('clipSummary', '');
+    el('clipRows').replaceChildren();
+    if (panel.hidden || !panel.open || !item || !scope) {
+      return;
+    }
+    const valid = () => version === clipVersion && row === item && data === scope && panel.open;
+    text('clipRows', '正在读取已保存的镜头记录…');
+    try {
+      const result = await request(`/materials/${item.id}/segments`, {
+        shop: scope.shop, token: item.token,
+      });
+      if (valid()) {
+        renderClips(result);
+      }
+    } catch (error) {
+      if (valid()) {
+        const retry = create('button', '', '重试');
+        retry.onclick = readClips;
+        el('clipRows').replaceChildren(error.message, retry);
+      }
+    }
+  }
+  el('clipReview').querySelector('summary').onclick = () => {
+    clipPreference = !el('clipReview').open;
+  };
+  el('clipReview').ontoggle = readClips;
 
   function show(next) {
     if (row && row !== next && (chosen || el('note').value || el('lookup').value)) {
@@ -519,9 +656,22 @@ export function mountReview(root) {
     }
     chosen = draft?.chosen && data.products[draft.chosen] ? draft.chosen : '';
     el('check').checked = false;
-    el('lookup').value = draft?.lookup || '';
-    el('note').value = draft?.note || '';
-    cleanFlow();
+    el('lookup').value = saved?.lookup || '';
+    el('note').value = saved?.note || '';
+    const detail = el('clipReview');
+    detail.hidden = !row?.video || row.process?.indexState !== 'ready'
+      || !row.usage || row.state === '原件异常';
+    samplePoints();
+    const open = clipPreference ?? (row?.state === '缺品名');
+    if (!detail.hidden && detail.open !== open) {
+      detail.open = open;
+      text('clipSummary', '');
+      el('clipRows').replaceChildren();
+    } else {
+      readClips();
+    }
+    el('preview').scrollTop = 0;
+    el('panel').scrollTop = 0;
     el('preview').hidden = !row;
     el('panel').hidden = !row;
     const video = el('player');
@@ -536,8 +686,7 @@ export function mountReview(root) {
       controls();
       return;
     }
-    text('name', row.category + '　' + row.name);
-    el('name').title = el('name').textContent;
+    describeRecognition();
     if (row.state !== '原件异常') {
       const path = '/library/' + row.id;
       if (row.video) {
@@ -547,7 +696,6 @@ export function mountReview(root) {
         el('still').src = path + '/media';
       }
     }
-    text('why', displayState(row) + ' · ' + row.reason);
     text('clues', [row.usage || '授权待核对', row.group && '同款组 ' + row.group,
       ...row.ids, ...row.labels].filter(Boolean).join(' · '));
     const last = row.last;
@@ -586,8 +734,13 @@ export function mountReview(root) {
     const info = create('span', 'clipInfo', '');
     const title = create('span', '', item.name);
     title.title = item.name;
-    const choice = item.bound || `${item.choices.length} 个候选`;
-    const detail = `${displayState(item)} · ${choice}`;
+    const result = classify(item);
+    const choice = item.bound || (item.choices.length ? `${item.choices.length} 个候选` : '');
+    const subject = item.canonical_product;
+    const named = subject && subject !== '待确认' && item.process?.indexState === 'ready';
+    const detail = [named && subject, result.status, result.group !== '等待识别' && choice]
+      .filter(Boolean).join(' · ');
+    button.dataset.queue = result.group;
     info.append(title, create('small', '', detail));
     button.title = `${item.category} · ${item.name} · ${detail}`;
     button.append(cover, info);
@@ -601,37 +754,88 @@ export function mountReview(root) {
     return button;
   }
 
-  function draw(prefer) {
-    const q = el('filter').value.trim().toLowerCase();
-    const source = recent ? data.rows.filter(item => item.video && item.process?.uploaded)
-      .sort((a, b) => (b.process.addedAt || 0) - (a.process.addedAt || 0)) : data.rows;
-    const filtered = source.filter(r => !q || [r.name, r.category, r.bound, r.last?.note, ...r.ids, ...r.labels,
-      ...r.choices.map(c => c.id)].join(' ').toLowerCase().includes(q));
-    const counts = new Map([['全部', filtered.length]]);
+  function windowFilter(source) {
+    const group = recent ? recentWindow(source) : [];
+    const control = el('latest');
+    control.hidden = !group.length || group.length === source.length;
+    if (control.hidden) {
+      latest = false;
+      return source;
+    }
+    const stamp = entry => new Date(entry.process.addedAt).toLocaleString('zh-CN', {
+      month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+    });
+    control.setAttribute('aria-pressed', String(latest));
+    control.textContent = `最近入库 · ${number.format(group.length)} 条`;
+    const time = create('small', '', `${stamp(group.at(-1))} 至 ${stamp(group[0])}`);
+    control.append(time);
+    return latest ? group : source;
+  }
+
+  function drawFilters(filtered) {
+    const totals = new Map([['全部', filtered.length]]);
+    const counts = new Map();
+    const included = [];
     for (const item of filtered) {
-      const status = displayState(item);
-      counts.set(status, (counts.get(status) || 0) + 1);
+      const { group, status } = classify(item);
+      totals.set(group, (totals.get(group) || 0) + 1);
+      if (state === '全部' || state === group) {
+        included.push(item);
+        counts.set(status, (counts.get(status) || 0) + 1);
+      }
     }
-    if (!counts.has(state)) {
-      state = '全部';
-    }
-    el('stats').replaceChildren(...['全部', ...order].filter(key => counts.has(key)).map(key => {
-      const active = key === state && !el('single').checked;
+    const buttons = queues.map(key => {
+      const active = key === state;
       const button = create('button', active ? 'selected' : '', key);
-      button.append(create('span', '', number.format(counts.get(key))));
+      button.dataset.queue = key;
+      button.append(create('span', '', number.format(totals.get(key) || 0)));
       button.setAttribute('aria-pressed', String(active));
       button.onclick = () => {
         page = 0;
         el('single').checked = false;
         state = key;
+        detailFilter = '';
         draw();
       };
       return button;
-    }));
-    const singles = filtered.filter(r => r.state === '待复核' && r.choices.filter(c => !c.risk).length === 1);
-    text('singleCount', '（' + singles.length + '）');
-    const matches = el('single').checked ? singles : filtered.filter(r =>
-      state === '全部' || displayState(r) === state);
+    });
+    const details = create('select', '', '');
+    details.setAttribute('aria-label', '按识别进度或匹配状态细分');
+    details.add(new Option('全部细分状态', ''));
+    const keys = new Set([...order, ...counts.keys(), detailFilter]);
+    for (const key of keys) {
+      if (key && (counts.has(key) || key === detailFilter)) {
+        details.add(new Option(`${key} · ${number.format(counts.get(key) || 0)}`, key));
+      }
+    }
+    details.value = detailFilter;
+    details.onchange = () => {
+      detailFilter = details.value;
+      page = 0;
+      el('single').checked = false;
+      draw();
+    };
+    el('stats').replaceChildren(...buttons, details);
+    const singles = included.filter(item => item.state === '待复核'
+      && (!item.video || item.process?.indexState === 'ready')
+      && item.productMatch?.tier !== '冲突排除'
+      && item.choices.filter(candidate => !candidate.risk).length === 1);
+    text('singleCount', `（${singles.length}）`);
+    if (el('single').checked) {
+      return singles;
+    }
+    return included.filter(item => !detailFilter || displayState(item) === detailFilter);
+  }
+
+  function draw(prefer) {
+    const q = el('filter').value.trim().toLowerCase();
+    const source = recent ? data.rows.filter(item => item.video && item.process?.uploaded)
+      .sort((a, b) => (b.process.addedAt || 0) - (a.process.addedAt || 0)) : data.rows;
+    const filtered = windowFilter(source).filter(r => !q || [
+      r.name, r.category, r.canonical_product, r.bound, r.last?.note, ...r.ids, ...r.labels,
+      ...(r.process?.actions || []), ...r.choices.map(c => c.id),
+    ].join(' ').toLowerCase().includes(q));
+    const matches = drawFilters(filtered);
     queue = matches;
     const pages = Math.max(1, Math.ceil(matches.length / size));
     const position = matches.findIndex(r => r.id === prefer);
@@ -655,7 +859,97 @@ export function mountReview(root) {
     el('rows').querySelector('.selected')?.scrollIntoView({ block: 'nearest' });
   }
 
+  function refreshHint(message) {
+    text('recognitionNotice', message);
+    el('recognitionNotice').hidden = !message;
+  }
+
+  function editingReview() {
+    return chosen || el('note').value || el('lookup').value || el('check').checked
+      || !el('player').paused;
+  }
+
+  async function updateGroups(status) {
+    const previous = indexStatus;
+    indexStatus = status;
+    if (row && (previous?.paused !== status.paused || previous?.running !== status.running)) {
+      describeRecognition();
+    }
+    const scope = data;
+    if (!allowImport || !scope || busy || progressCheck || !Number.isInteger(scope.version)
+      || !Number.isInteger(status.pending) || document.hidden || !el('stats').getClientRects().length) {
+      return;
+    }
+    const waiting = scope.rows.filter(item => item.process?.uploaded && item.video
+      && ['queued', 'processing'].includes(item.process.indexState));
+    const refreshDeferred = scope.deferred && (scope.deferred !== row || !editingReview());
+    if (!waiting.length || (!refreshDeferred && scope.pending === status.pending
+      && scope.running === status.running)) {
+      return;
+    }
+    progressCheck = scope;
+    const rows = scope.rows;
+    const valid = () => scope === data && scope.rows === rows && scope.shop === el('shop').value && !busy;
+    const originals = new Map(waiting.map(item => [item.id, item]));
+    const changes = new Map();
+    let outdated = false;
+    const running = new Set();
+    try {
+      for (let i = 0; i < waiting.length; i += 750) {
+        const group = waiting.slice(i, i + 750);
+        const result = await request('/materials/recognition', {
+          shop: scope.shop, version: scope.version, waiting: group.map(item => item.id),
+        });
+        if (!valid() || result.shop !== scope.shop || result.version !== scope.version) {
+          return;
+        }
+        for (const item of result.rows) {
+          if (currentProgress(originals.get(item.id), item)) {
+            changes.set(item.id, item);
+          } else {
+            outdated = true;
+          }
+        }
+        for (const key of result.running) {
+          running.add(key);
+        }
+      }
+      scope.deferred = row && changes.has(row.id) && editingReview() ? row : null;
+      if (scope.deferred) {
+        changes.delete(row.id);
+      }
+      scope.pending = status.pending;
+      scope.running = status.running;
+      let changed = false;
+      for (const item of waiting) {
+        const phase = running.has(item.id) ? 'processing' : 'queued';
+        if (item.process.indexState !== phase) {
+          item.process.indexState = phase;
+          changed = true;
+        }
+      }
+      if (changed || changes.size) {
+        scope.rows = scope.rows.map(item => changes.get(item.id) || item);
+        draw(row?.id);
+        if (row) {
+          describeRecognition();
+        }
+      }
+      const message = outdated ? '识别进度中的复核记录已过期，已保留当前决定。请重新匹配。' : '';
+      refreshHint(scope.deferred ? '当前原片有新识别结果。保留播放和填写内容，切换原片后刷新分组。' : message);
+    } catch (error) {
+      if (valid()) {
+        refreshHint('识别状态刷新失败，暂时保留上次分组。请点「重新匹配」。');
+        scope.pending = status.pending;
+        scope.running = status.running;
+      }
+    } finally {
+      progressCheck = null;
+    }
+  }
+
   async function sync(ids) {
+    refreshHint('');
     const shop = el('shop').value;
     const shopChanged = data?.shop !== shop;
     const previous = shopChanged ? null : row?.id;
@@ -676,7 +970,11 @@ export function mountReview(root) {
       return;
     }
     notify('正在核对本机素材、登记编号和本店商品…');
-    data = await request('/materials/sync', { shop });
+    const response = await request('/materials/sync', { shop });
+    if (response.shop !== shop || el('shop').value !== shop) {
+      throw new Error('店铺已变化，请重新匹配');
+    }
+    data = response;
     data.rows.sort((a, b) => order.indexOf(displayState(a)) - order.indexOf(displayState(b)) ||
       a.category.localeCompare(b.category, 'zh-CN') || a.name.localeCompare(b.name, 'zh-CN', { numeric: true }));
     text('inventory', data.rows.length + ' 条素材 · 本店缓存 ' + Object.keys(data.products).length + ' 件');
@@ -686,7 +984,7 @@ export function mountReview(root) {
       toggleRecent(true);
     }
     draw(ids?.size ? [...ids][0] : previous);
-    notify('上次匹配 ' + data.time.slice(11, 19) + '　品名只作线索，请核对原片、包装和规格。');
+    notify('上次匹配 ' + data.time.slice(11, 19) + '　AI 已识别表示有品名线索，同款和规格仍需核对。');
   }
 
   function decide(action) {
@@ -701,7 +999,7 @@ export function mountReview(root) {
       el('note').value = '';
       drafts.delete(id);
       result.process = row.process;
-      data.rows[data.rows.indexOf(row)] = result;
+      data.rows = data.rows.map(item => item.id === id ? result : item);
       draw(id);
       notify(result.name + ' · ' + result.state + ' 已保存至本机');
     });
@@ -756,7 +1054,7 @@ export function mountReview(root) {
   el('single').onchange = () => {
     if (data) {
       page = 0;
-      state = el('single').checked ? '待复核' : '全部';
+      detailFilter = '';
       draw();
     }
   };
@@ -773,7 +1071,7 @@ export function mountReview(root) {
   el('hold').onclick = () => decide('暂缓');
   el('bind').onclick = () => decide('人工绑定');
   el('clear').onclick = () => decide('解除');
-  libraryIntake.indexControl(el('indexTools'));
+  libraryIntake.indexControl(el('indexTools'), updateGroups);
   el('pauseUpload').onclick = () => {
     if (batch && batchPhase === 'sending') {
       batch.paused = true;

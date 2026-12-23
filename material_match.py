@@ -8,7 +8,7 @@ import sku_match
 from collections import Counter
 import re
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
@@ -448,6 +448,19 @@ def counts(rows, field):
     return {tier:tally[tier] for tier in sku_match.TIERS}
 
 
+def process_info(item, *, missing_name=False):
+    info = {key: item.get(key) for key in ('indexState', 'importQuality', 'actions', 'addedAt')}
+    info['uploaded'] = not item.get('linked')
+    samples = (info['importQuality'] or {}).get('count')
+    if not info['uploaded'] or not item.get('video') or not library.licensed(item):
+        return info
+    if isinstance(samples, int) and samples > 0 and isinstance(item.get('times'), list):
+        info['times'] = item['times'][:samples]
+    if missing_name and info['indexState'] == 'ready':
+        info['hasText'] = bool(recorded_text(item['id']))
+    return info
+
+
 @router.post('/sync')
 def sync(change: PickerSync):
     product = getattr(change,'product',None)
@@ -480,8 +493,7 @@ def sync(change: PickerSync):
     media = {item['id']: item for item in items}
     for row in rows:
         item = media[row['id']]
-        row['process'] = {key: item.get(key) for key in ('indexState', 'importQuality', 'actions', 'addedAt')}
-        row['process']['uploaded'] = not item.get('linked')
+        row['process'] = process_info(item, missing_name=not product and row['state'] == '缺品名')
         match = row.get('selectedMatch')
         if match:
             row['sourceFit'] = None
@@ -507,6 +519,105 @@ def sync(change: PickerSync):
                 indexedSearch=True, sourceTerm=query, sourceSummary=summary, sourceGap=gap,
                 matchStats=counts(rows,'productMatch'),
                 selectedStats=stats, photoCount=len(data['matcher'].photos), batchBinding=True)
+
+
+class RecognitionProgress(review.Input):
+    version: int = Field(ge=0)
+    waiting: list[Annotated[str, Field(pattern=r'^[a-f0-9]{64}$')]] = Field(min_length=1, max_length=750)
+
+
+@router.post('/recognition')
+def recognition(change: RecognitionProgress):
+    """Re-evaluate only finished imports from this shop's review list. Never write decisions."""
+    import autoindex
+    waiting = set(change.waiting)
+    if len(waiting) != len(change.waiting):
+        raise HTTPException(422, '素材编号重复')
+    with library.LOCK, review.database() as db:
+        version = db.execute('SELECT MAX(version) FROM shop_search WHERE shop=?', (change.shop,)).fetchone()[0]
+        if version != change.version:
+            raise HTTPException(409, '本店商品已变化，请重新匹配')
+        placeholders = ','.join('?' for _ in waiting)
+        known = {key for key, in db.execute(
+            f'SELECT asset FROM material_match WHERE shop=? AND asset IN ({placeholders})',
+            (change.shop, *waiting))}
+        if known != waiting:
+            raise HTTPException(409, '素材列表已变化，请重新匹配')
+        with autoindex.LOCK:
+            active = {folder.name: state for folder, state in autoindex.ACTIVE.items()
+                      if folder.parent == library.BASE and folder.name in waiting}
+        rows = []
+        data = None
+        for key in waiting - active.keys():
+            if autoindex.status(library.directory(key))['indexState'] not in ('ready', 'failed'):
+                continue
+            try:
+                item = library.entry(key)
+            except (ValueError, OSError):
+                raise HTTPException(409, '素材已变化，请重新匹配')
+            if item.get('linked') or not item.get('video'):
+                continue
+            if data is None:
+                data = scope(db, change.shop)
+            row = evaluate(item, data, last_decision(db, change.shop, key))
+            rows.append(dict(row, process=process_info(item, missing_name=row['state'] == '缺品名')))
+        return dict(shop=change.shop, version=version, rows=rows,
+                    running=[key for key, state in active.items() if state == 'processing'])
+
+
+class ClipRequest(review.Input):
+    token: str = Field(pattern=r'^[a-f0-9]{64}$')
+
+
+def recorded_text(key):
+    """Keep time cues separate from product identity. Do not start OCR or transcription here."""
+    import clip_evidence
+    import flowtrace
+    import math
+    info = clip_evidence.cached(key) or {}
+    result = []
+
+    def add(kind, at, value):
+        if (type(at) not in (int, float) or not math.isfinite(at) or at < 0
+                or not isinstance(value, str) or not re.search(r'[a-zA-Z0-9一-鿿]', value)):
+            return
+        result.append(dict(kind=kind, time=at, text=value.strip()[:600]))
+
+    for span in info.get('speech', []):
+        if isinstance(span, dict) and 'music' not in str(span.get('event', '')).lower():
+            add('口播转写', span.get('start'), span.get('text'))
+    for frame in info.get('screens', []):
+        if not isinstance(frame, dict) or not isinstance(frame.get('lines'), list):
+            continue
+        words = [line['text'] for line in frame['lines']
+                 if isinstance(line, dict) and isinstance(line.get('text'), str)]
+        add('画面文字', frame.get('time'), ' · '.join(dict.fromkeys(words)))
+    return flowtrace.clean(sorted(result, key=lambda cue: cue['time']))
+
+
+@router.post('/{key}/segments')
+def review_segments(key: str, change: ClipRequest):
+    """Expose only saved time ranges and labels for the selected, authorized review row."""
+    import scene_tags
+    if not re.fullmatch('[a-f0-9]{64}', key):
+        raise HTTPException(422, '无效素材编号')
+    with library.LOCK, review.database() as db:
+        data = scope(db, change.shop)
+        try:
+            item = library.entry(key)
+        except (ValueError, OSError):
+            raise HTTPException(409, '素材已移出，请重新匹配')
+        if not library.licensed(item):
+            raise HTTPException(403, '未取得使用授权，无法查看镜头')
+        if not item.get('video') or item.get('indexState') != 'ready' or not available(item):
+            raise HTTPException(409, '原片不可用或识别未完成，请重新匹配')
+        row = evaluate(item, data, last_decision(db, change.shop, key))
+        if row['token'] != change.token:
+            raise HTTPException(409, '商品、素材或复核信息变化，请重新匹配')
+        clips = scene_tags.segments(item)
+        fields = ('start', 'end', 'objects', 'actions', 'manual', 'checked', 'uncertain')
+        return dict(segments=[{k: clip[k] for k in fields if k in clip} for clip in clips],
+                    cues=recorded_text(key))
 
 
 class BatchRow(BaseModel):

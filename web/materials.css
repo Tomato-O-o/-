@@ -353,5 +353,65 @@ details p, #cleanSteps { margin-top: 8px; }
   .batchCount { font-size: 12px; }
   #fileRows > div { grid-template-columns: minmax(0, 1fr) 70px; }
   #fileRows span:last-child { grid-column: 1 / -1; }
-  #stats { flex-wrap: nowrap; }
+}
+
+/* Keep recognition progress separate from the shop decision. */
+#stats select { margin-left:auto; padding-block:5px; font-size:13px; }
+#stats button[data-queue="需人工看"]:not(.selected) span { color:var(--warn); }
+#stats button[data-queue="AI 已识别"]:not(.selected) span { color:var(--accent); }
+#recognitionNotice { margin:0 var(--pad) 8px; color:var(--warn); font-size:13px; }
+#latest {
+  display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap;
+  gap:3px 8px; font-size:13px; text-align:left;
+}
+#latest small { font-size:11px; margin:0; }
+#latest[aria-pressed=true] { color:var(--accent); background:var(--active); border-color:#597048; }
+#recognition { display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; font-size:13px; }
+#recognitionGroup { color:#c0c8d3; font-weight:600; }
+#recognition[data-queue="需人工看"] b, #why.risk { color:var(--warn); }
+#recognition[data-queue="AI 已识别"] b { color:var(--accent); }
+#recognition[data-queue="等待识别"] b, #recognition[data-queue="等待识别"] ~ #why { color:#9bcafd; }
+#subject { color:#d4d9df; }
+#recognition #name { max-width:100%; margin-right:auto; }
+#samplePoints { display:flex; align-items:center; flex-wrap:wrap; gap:5px; }
+#samplePoints:empty { display:none; }
+#samplePoints button { padding:3px 7px; font-size:12px; color:#d4dbe2; }
+#samplePoints button[aria-current=true] { color:var(--accent); border-color:#739750; }
+#rows [data-queue="需人工看"] small { color:#e8bd8e; }
+#rows [data-queue="AI 已识别"] small { color:#b3d68f; }
+#clipReview { border-bottom:1px solid var(--line); padding-bottom:10px; }
+#clipReview summary { color:#e3eaf1; font-size:14px; font-weight:600; }
+#clipSummary { color:var(--warn); margin-left:8px; }
+#clipRows { margin-top:8px; }
+.clipTabs { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:5px; }
+.clipTabs button, #clipRows > button { padding:4px 8px; font-size:12px; }
+.clipTabs [aria-pressed=true] { color:var(--accent); background:var(--active); border-color:#577242; }
+.clipList { max-height:clamp(112px,20vh,210px); overflow:auto; margin-top:6px; }
+.clipList button {
+  display:grid; grid-template-columns:minmax(70px,auto) 1fr; width:100%; gap:10px; padding:7px;
+  border:none; border-bottom:1px solid var(--line); border-radius:0; background:none;
+  font-size:13px; text-align:left; overflow-wrap:anywhere;
+}
+.clipList b { font:500 12px/1.6 "Segoe UI",sans-serif; color:#bdcfdf; }
+.clipList span { color:#e7ecf1; }
+.clipList button[aria-current=true] { background:var(--active); }
+.clipList button[aria-current=true] b { color:var(--accent); }
+.reviewNote { flex-direction:column; align-items:stretch; gap:5px; color:var(--muted); cursor:text; }
+#note { color:var(--light,#f2f4f5); font-size:14px; }
+#panel #options.empty { min-height:fit-content; }
+@media(min-width:941px) and (max-height:850px) {
+  #panel:has(#clipReview[open]:not([hidden])), #review { gap:6px; }
+  #panel input:not([type=checkbox]), #review footer button { padding-block:5px; }
+  #review footer { position:sticky; bottom:0; background:var(--surface); }
+}
+@media(max-height:800px) {
+  .clipList { max-height:112px; }
+  #clipReview { padding-bottom:6px; }
+  #clipRows { margin-top:5px; }
+}
+@media(max-width:640px) {
+  #stats { flex-wrap:wrap; gap:0 10px; }
+  #stats button { padding-block:6px; font-size:13px; }
+  #stats select { margin-left:0; }
+  #stats span { margin-left:3px; padding:0 4px; }
 }

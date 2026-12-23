@@ -209,7 +209,7 @@ const libraryIntake = (() => {
     return details;
   }
 
-  function indexControl(parent) {
+  function indexControl(parent, onStatus) {
     const button = document.createElement('button');
     button.type = 'button';
     button.textContent = '读取后台进度…';
@@ -244,6 +244,7 @@ const libraryIntake = (() => {
         if (data.reason && !paused && !data.running) {
           button.textContent += ' · ' + data.reason;
         }
+        onStatus?.(data);
       } catch {
         if (turn === id) {
           paused = undefined;

@@ -347,6 +347,70 @@ class MaterialTest(unittest.TestCase):
         self.assertFalse(library.editing_group(self.row))
         self.assertFalse(library.editing_group(dict(self.row, tags='同款:'+self.code), '商品ID '+self.code))
 
+    def test_progress_only_reads_finished_items_in_the_current_shop(self):
+        self.fixture()
+        self.row.update(indexState='queued', importQuality={'count': 2}, times=[0, 3])
+        self.assertNotIn('times', self.queue()['process'])
+        with review.database() as db:
+            version = review.catalog(db, '甲')['version']
+            before = db.execute('SELECT data FROM material_match WHERE shop=?', ('甲',)).fetchone()[0]
+        payload = dict(shop='甲', waiting=[self.key], version=version)
+        url = '/materials/recognition'
+        for invalid in ([], ['wrong'], [self.key, self.key], ['a'*64]*751):
+            self.assertEqual(self.client.post(url, json=dict(payload, waiting=invalid)).status_code, 422)
+        for change in (dict(version=version+1), dict(shop='乙'), dict(waiting=['d'*64])):
+            self.assertEqual(self.client.post(url, json=dict(payload, **change)).status_code, 409)
+        with patch.dict(autoindex.ACTIVE, {self.root/self.key: 'processing'}):
+            result = self.client.post(url, json=payload).json()
+            self.assertEqual(result['running'], [self.key])
+            self.assertFalse(result['rows'])
+        self.row.update(indexState='ready', tags='已授权')
+        with patch.object(autoindex, 'status', return_value={'indexState': 'ready'}):
+            first = self.client.post(url, json=payload).json()
+            self.assertEqual(first['rows'][0]['process']['times'], [0, 3])
+            self.assertEqual(first, self.client.post(url, json=payload).json())
+        with review.database() as db:
+            self.assertIsNone(match.last_decision(db, '甲', self.key))
+            saved = db.execute('SELECT data FROM material_match WHERE shop=?', ('甲',)).fetchone()[0]
+            self.assertEqual(saved, before)
+
+    def test_review_hint_only_for_ready_licensed_videos_missing_a_product_name(self):
+        self.fixture()
+        self.row.update(category='待确认', name='片段.mp4', tags='已授权')
+        speech = [None, dict(start=0, text='背景音乐', event='music'), dict(start=0, text='   ')]
+        evidence = dict(speech=speech, screens=[None, dict(lines=None), dict(time=-1, lines=[dict(text='旧')])])
+        with patch('clip_evidence.cached', return_value=evidence):
+            self.assertIs(self.queue()['process']['hasText'], False)
+            speech.append(dict(start=0, text='仅用于核对', event=None))
+            current = self.queue()
+            self.assertIs(current['process']['hasText'], True)
+            self.assertNotIn('仅用于核对', json.dumps(current, ensure_ascii=False))
+            for change in (dict(indexState='queued'), dict(tags='禁止使用'), dict(category='核桃')):
+                with patch.dict(self.row, **change):
+                    self.assertNotIn('hasText', self.queue()['process'])
+
+    def test_review_clips_validate_shop_revision_rights_and_preserve_zero_time(self):
+        self.fixture()
+        self.row.update(tags='已授权')
+        url = '/materials/' + self.key + '/segments'
+        payload = dict(shop='甲', token=self.queue()['token'])
+        clip = dict(start=0, end=2, objects=[], actions=['动作'], private='internal')
+        info = dict(speech=[dict(start=0, text='。。'), dict(start=0, text='有声内容')],
+                    screens=[dict(time=1, lines=[dict(text='画面字'), dict(text='画面字')])])
+        with patch('scene_tags.segments', return_value=[clip]), patch('clip_evidence.cached', return_value=info):
+            result = self.client.post(url, json=payload).json()
+            self.assertNotIn('private', result['segments'][0])
+            self.assertEqual([x['text'] for x in result['cues']], ['有声内容', '画面字'])
+            self.assertEqual(result['cues'][0]['time'], 0)
+        self.assertEqual(self.client.post('/materials/wrong/segments', json=payload).status_code, 422)
+        self.assertEqual(self.client.post(url, json=dict(payload, token='0'*64)).status_code, 409)
+        self.search(shop='乙')
+        self.assertEqual(self.client.post(url, json=dict(payload, shop='乙')).status_code, 409)
+        with patch.dict(self.row, indexState='queued'):
+            self.assertEqual(self.client.post(url, json=payload).status_code, 409)
+        self.row['tags'] = '禁止使用'
+        self.assertEqual(self.client.post(url, json=payload).status_code, 403)
+
     def test_held_candidate_can_be_corrected(self):
         self.fixture()
         self.row['tags'] = '已授权'

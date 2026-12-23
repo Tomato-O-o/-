@@ -63,11 +63,14 @@
   </div>
 </div>
 <div id="notice" role="status">正在读取本店商品…</div>
-<nav id="stats" aria-label="复核状态"></nav>
+<nav id="stats" aria-label="识别与人工复核"></nav>
+<div id="recognitionNotice" role="status" hidden></div>
 <main>
   <section id="queue">
     <div class="queueHead"><h2><span id="queueLabel">素材队列</span> <small id="count"></small></h2>
     <button id="recent" aria-pressed="false" title="只看手动导入的素材">仅看导入</button></div>
+    <button id="latest" type="button" hidden aria-pressed="false"
+      title="按新增入库时间分组，间隔超过 30 分钟另分一组。已在库的重复文件不计入。"></button>
     <input type="search" id="filter" aria-label="筛选素材" placeholder="搜文件名、品名、商品 ID">
     <label class="quick"><input type="checkbox" id="single">待复核且仅 1 个优先候选 <small id="singleCount"></small></label>
     <div id="rows"></div>
@@ -79,10 +82,11 @@
       <span id="clipPosition" aria-live="polite"></span>
       <button type="button" id="nextClip" title="下一条（→）">下一条 →</button>
     </div>
-    <h2 id="name"></h2>
+    <div id="recognition"><h2 id="name"></h2><b id="recognitionGroup"></b><span id="subject"></span></div>
     <video controls playsinline preload="metadata" id="player"></video>
     <img hidden id="still" alt="商品原图">
     <small id="analysisDetail"></small>
+    <div id="samplePoints" role="group" aria-label="跳到入库抽查时间"></div>
     <strong id="why"></strong>
     <p id="clues"></p>
     <p id="last"></p>
@@ -93,13 +97,19 @@
     <p>只有一个店铺时，完成索引后核对明确登记的商品 ID、本店当天结果和品名。新文件可命名为「品名_商品ID-真实编号.mp4」。品名或普通数字只作线索。绑定不会更改同款组、授权或成片审核结果。</p></details>
   </section>
   <section id="panel" hidden>
+    <details id="clipReview" hidden>
+      <summary>镜头与识别线索 <span id="clipSummary"></span></summary>
+      <div id="clipRows" aria-live="polite"></div>
+    </details>
     <h2>本店商品 <small id="matches"></small></h2>
     <input id="lookup" type="search" aria-label="查本店缓存" placeholder="在本店缓存中补查商品名或 ID">
     <div id="options"></div>
     <div id="review">
       <strong id="selection"></strong>
       <input id="by" maxlength="40" placeholder="复核人姓名或工号" aria-label="复核人姓名或工号">
-      <input id="note" maxlength="240" placeholder="填写包装、规格、口味或暂缓、解除原因" aria-label="复核说明">
+      <label class="reviewNote">复核说明（搜商品请用上方搜索框）
+        <input id="note" maxlength="240" placeholder="包装、规格、口味或暂缓、解除原因" aria-label="复核说明">
+      </label>
       <label><input type="checkbox" id="check">已看原片，确认店铺、商品、包装和规格一致</label>
       <footer>
         <button id="hold">暂缓</button><button id="clear">解除绑定</button>
