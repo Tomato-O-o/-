@@ -132,6 +132,9 @@ header strong::before { --icon: url(icons/layers-subtract.svg); width: 21px; hei
 #batchCounts { gap: 5px 22px; color: #b9c4bf; }
 #batchCounts b { margin-left: 6px; color: #f1f5f1; font-size: 14px; }
 #batchHint { color: #a4b1ab; padding-left: 8px; }
+#pauseUpload { margin-left: auto; }
+#pauseUpload:not([hidden]) ~ #showFiles { margin-left: 0; }
+#reconnectUpload { color: var(--accent); }
 #discardPrompt {
   display: flex;
   align-items: center;

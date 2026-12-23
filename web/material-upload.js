@@ -1,6 +1,6 @@
 'use strict';
 
-// A batch belongs to one window and one shop. Only unsent files can be resumed.
+// A batch belongs to one shop. Only unsent files can be resumed.
 const materialUpload = (() => {
   function needsAttention(item) {
     return item.state === '失败' || item.state === '待核对'
@@ -44,9 +44,65 @@ const materialUpload = (() => {
     };
   }
 
-  async function send(batch, request, update) {
+  function identity(file) {
+    return JSON.stringify([file.name, file.size, file.lastModified]);
+  }
+
+  function needsSource(item) {
+    return ['未发送', '待核对'].includes(item.state) && !(item.file instanceof File);
+  }
+
+  function reconnect(batch, files, handles = []) {
+    const sources = new Map();
+    const unique = new Set();
+    const ambiguous = new Set();
+    for (const item of batch.items) {
+      const key = identity(item.file);
+      if (unique.has(key)) {
+        ambiguous.add(key);
+      }
+      unique.add(key);
+    }
+    files.forEach((file, index) => {
+      const key = identity(file);
+      if (sources.has(key)) {
+        ambiguous.add(key);
+      }
+      sources.set(key, { file, handle: handles[index] });
+    });
+    let count = 0;
+    for (const item of batch.items.filter(needsSource)) {
+      const key = identity(item.file);
+      if (sources.has(key) && !ambiguous.has(key)) {
+        Object.assign(item, sources.get(key));
+        count += 1;
+      }
+    }
+    return count;
+  }
+
+  async function readOriginal(item) {
+    if (item.file instanceof File) {
+      return true;
+    }
+    try {
+      const file = await item.handle?.getFile();
+      if (file && identity(file) === identity(item.file)) {
+        item.file = file;
+        return true;
+      }
+    } catch {
+      // Permissions can expire between sessions. Ask for a fresh selection below.
+    }
+    item.handle = undefined;
+    item.detail = '原片不可读或已变化，请重新选择原文件';
+    return false;
+  }
+
+  async function send(batch, request, update, { save, skipUncertain = false } = {}) {
     const pending = batch.items.filter(item => item.state === '未发送');
-    if (!pending.length || batch.items.some(item => ['待核对', '正在导入'].includes(item.state))) {
+    if (!pending.length || batch.items.some(item => item.state === '正在导入'
+        || (!skipUncertain && item.state === '待核对'))) {
       return;
     }
     const service = await request('/materials/status');
@@ -54,12 +110,27 @@ const materialUpload = (() => {
       throw new Error('店铺或导入服务已变化，请核对后再导入。');
     }
     for (const item of pending) {
-      if (item.state !== '未发送') {
+      if (batch.paused || item.state !== '未发送') {
+        return;
+      }
+      if (!(await readOriginal(item))) {
+        throw new Error(item.detail);
+      }
+      if (batch.paused || item.state !== '未发送') {
         return;
       }
       const form = new FormData();
       form.append('media', item.file);
       item.state = '正在导入';
+      item.detail = '';
+      if (save) {
+        try {
+          await save(batch, item);
+        } catch (error) {
+          item.state = '未发送';
+          throw error;
+        }
+      }
       update(batch);
       try {
         const result = await request('/library', form);
@@ -83,8 +154,14 @@ const materialUpload = (() => {
           item.state = '待核对';
           item.detail = '没有收到入库回执，恢复连接后请核对，勿重复发送';
         }
+        if (save) {
+          await save(batch, item);
+        }
         update(batch);
         break;
+      }
+      if (save) {
+        await save(batch, item);
       }
       update(batch);
     }
@@ -97,6 +174,9 @@ const materialUpload = (() => {
         // Large videos must not allocate a second gigabyte just to check a lost response.
         if (item.file.size > 128 * 1024 ** 2) {
           item.detail = '大文件请在队列核对原片，未重传';
+          continue;
+        }
+        if (!(await readOriginal(item))) {
           continue;
         }
         try {
@@ -123,7 +203,7 @@ const materialUpload = (() => {
     }
   }
 
-  return { select, send, reconcile, progress, needsAttention };
+  return { select, send, reconcile, progress, needsAttention, needsSource, reconnect };
 })();
 
 if (typeof module === 'object') {

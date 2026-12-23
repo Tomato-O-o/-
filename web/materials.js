@@ -1,5 +1,7 @@
 'use strict';
 
+import { forgetUpload, loadUpload, saveUpload, withUploadLock } from './material-journal.js';
+
 function create(tag, className, text) {
   const node = document.createElement(tag);
   node.className = className;
@@ -59,6 +61,7 @@ export function mountReview(root) {
   let allowImport = false;
   let batch;
   let batchPhase = '';
+  let restoring = false;
   let filePage = 0;
   let refreshTimer;
   let queue = [];
@@ -127,17 +130,23 @@ export function mountReview(root) {
     text('clipPosition', (position + 1) + ' / ' + queue.length);
     const unsent = batch?.items.some(item => item.state === '未发送');
     const uncertain = batch?.items.some(item => item.state === '待核对');
+    const missing = item => materialUpload.needsSource(item) && !item.handle;
+    const reconnect = batch?.items.some(missing);
+    const blocked = batch?.items.some(item => item.state === '未发送' && missing(item));
     el('recent').disabled = busy || !data;
     el('sync').disabled = busy;
     el('shop').disabled = busy || !!unsent || !!uncertain;
-    el('import').disabled = disabled || !allowImport || !!unsent || !!uncertain;
+    el('import').disabled = disabled || !allowImport || !!unsent || !!uncertain || restoring;
     el('import').hidden = !allowImport;
+    el('pickFallback').disabled = disabled || !allowImport || restoring;
     el('batchActions').hidden = !batch || busy;
     if (busy || !batch) {
       el('discardPrompt').hidden = true;
     }
-    el('continueUpload').hidden = !unsent || !!uncertain;
-    el('continueUpload').disabled = busy || !!uncertain;
+    el('reconnectUpload').hidden = !reconnect;
+    el('skipUncertain').hidden = !unsent || !uncertain || !!blocked || !batch?.checked;
+    el('continueUpload').hidden = !unsent || !!uncertain || !!blocked;
+    el('continueUpload').disabled = busy || !!uncertain || !!blocked;
     el('checkUpload').classList.toggle('priority', !!uncertain);
     el('checkUpload').disabled = busy;
     el('dismissUpload').disabled = busy;
@@ -235,6 +244,7 @@ export function mountReview(root) {
     batch = null;
     batchPhase = '';
     el('report').hidden = true;
+    el('pauseUpload').hidden = true;
     el('discardPrompt').hidden = true;
     text('currentFile', '');
     el('currentFile').title = '';
@@ -242,6 +252,9 @@ export function mountReview(root) {
   }
 
   function batchLabel({ counts, received, total, issues }) {
+    if (batchPhase === 'sending' && batch.paused) {
+      return '完成当前文件后暂停';
+    }
     if (batchPhase === 'checking') {
       return '正在检查导入服务';
     }
@@ -273,6 +286,8 @@ export function mountReview(root) {
     const progress = el('batchProgress');
     el('report').hidden = !total;
     el('batchHint').hidden = batchPhase !== 'sending';
+    el('pauseUpload').hidden = batchPhase !== 'sending' || !counts.未发送;
+    el('pauseUpload').disabled = !!current.paused;
     el('report').classList.toggle('attention', issues > 0);
     if (el('batchStatus').textContent !== status) {
       text('batchStatus', status);
@@ -348,23 +363,36 @@ export function mountReview(root) {
     }, 5000);
   }
 
+  async function rememberBatch(current) {
+    if (current.items.some(item => ['未发送', '待核对'].includes(item.state))) {
+      await saveUpload(current);
+    } else {
+      await forgetUpload(current);
+    }
+  }
+
   async function checkBatch() {
     const current = batch;
     if (!current || current.shop !== el('shop').value) {
       return;
     }
     batchPhase = 'reconciling';
+    current.checked = false;
     renderBatch(current);
     try {
       const ids = new Set(current.items.map(item => item.id).filter(Boolean));
       await sync(ids);
       await materialUpload.reconcile(current, data.rows);
+      await rememberBatch(current);
+      current.checked = true;
       watchBatch(current);
       if (current.items.some(item => item.state === '待核对')) {
-        notify('仍有文件没有入库回执，请先核对，未重传。', true);
+        notify('仍有文件缺少回执。可核对原片或只继续未发送文件，待核对项不会重传。', true);
+      } else if (current.items.some(item => item.state === '未发送')) {
+        notify('进度已保存。重新打开本店的素材清洗，可从下一份继续导入。');
       }
     } catch (error) {
-      const reason = error.status || error.offline ? error.message : '列表刷新失败';
+      const reason = error.message || '列表刷新失败';
       notify(reason + '。已保留每个文件的结果，请点「仅核对本批」。', true);
     } finally {
       batchPhase = '';
@@ -372,7 +400,12 @@ export function mountReview(root) {
     }
   }
 
-  async function sendPending() {
+  async function sendPending(skipUncertain = false) {
+    if (!batch || !allowImport || batch.shop !== el('shop').value) {
+      return;
+    }
+    batch.paused = false;
+    batch.checked = false;
     notify('');
     batchPhase = 'checking';
     renderBatch(batch);
@@ -380,7 +413,7 @@ export function mountReview(root) {
       await materialUpload.send(batch, request, current => {
         batchPhase = 'sending';
         renderBatch(current);
-      });
+      }, { save: saveUpload, skipUncertain });
     } catch (error) {
       batchPhase = '';
       renderBatch(batch);
@@ -388,6 +421,51 @@ export function mountReview(root) {
       return;
     }
     await checkBatch();
+  }
+
+  function runUpload(task) {
+    return run(async () => {
+      try {
+        const shop = el('shop').value;
+        if (allowImport && shop && (!batch || batch.shop === shop)) {
+          await withUploadLock(shop, task);
+        }
+      } catch (error) {
+        notify(error.message || '无法恢复本批，请核对本机记录。', true);
+      }
+    });
+  }
+
+  async function openShop() {
+    const shop = el('shop').value;
+    restoring = !!shop && allowImport;
+    await sync();
+    if (!restoring) {
+      return;
+    }
+    try {
+      batch = await loadUpload(shop);
+      restoring = false;
+      if (!batch) {
+        return;
+      }
+      await materialUpload.reconcile(batch, data.rows);
+      batch.checked = true;
+      renderBatch(batch);
+      if (!batch.items.some(item => ['未发送', '待核对'].includes(item.state))) {
+        await withUploadLock(shop, () => forgetUpload(batch));
+        notify('已核对上次的入库结果，请查看明细。');
+        watchBatch(batch);
+        return;
+      }
+      const missing = batch.items.some(item => materialUpload.needsSource(item) && !item.handle);
+      const message = missing ? '请重新选择原文件，只会接入本批未完成项。'
+        : '请核对进度后继续，已入库的文件会跳过。';
+      notify(`已找回上次的导入记录。${message}`);
+      watchBatch(batch);
+    } catch (error) {
+      notify(error.message || '续传记录读取失败，请重新匹配。', true);
+    }
   }
 
   function drawProducts() {
@@ -659,14 +737,14 @@ export function mountReview(root) {
     el('filter').value = '';
     el('single').checked = false;
     page = 0;
-    return sync();
+    return openShop();
   });
-  el('sync').onclick = () => run(() => {
-    if (!el('shop').options.length) {
-      return initialize();
+  el('sync').onclick = () => {
+    if (batch) {
+      return runUpload(checkBatch);
     }
-    return batch ? checkBatch() : sync();
-  });
+    return run(el('shop').options.length ? openShop : initialize);
+  };
   el('single').onchange = () => {
     if (data) {
       page = 0;
@@ -687,11 +765,18 @@ export function mountReview(root) {
   el('hold').onclick = () => decide('暂缓');
   el('bind').onclick = () => decide('人工绑定');
   el('clear').onclick = () => decide('解除');
-  el('import').onclick = () => el('files').click();
   libraryIntake.indexControl(el('indexTools'));
-  el('continueUpload').onclick = () => run(sendPending);
-  el('checkUpload').onclick = () => run(checkBatch);
-  function dismissBatch() {
+  el('pauseUpload').onclick = () => {
+    if (batch && batchPhase === 'sending') {
+      batch.paused = true;
+      renderBatch(batch);
+    }
+  };
+  el('continueUpload').onclick = () => runUpload(sendPending);
+  el('skipUncertain').onclick = () => runUpload(() => sendPending(true));
+  el('checkUpload').onclick = () => runUpload(checkBatch);
+  async function dismissBatch() {
+    await forgetUpload(batch);
     resetReport();
     notify('已清除本批显示，已入库的原片保留在素材库中。');
     controls();
@@ -703,23 +788,74 @@ export function mountReview(root) {
       el('keepBatch').focus();
       return;
     }
-    dismissBatch();
+    runUpload(dismissBatch);
   };
   el('keepBatch').onclick = () => {
     el('discardPrompt').hidden = true;
     el('dismissUpload').focus();
   };
-  el('discardBatch').onclick = dismissBatch;
-  el('files').onchange = () => run(async () => {
+  el('discardBatch').onclick = () => runUpload(dismissBatch);
+
+  async function acceptFiles(files, handles = []) {
+    if (!files.length || restoring || !allowImport || !el('shop').value) {
+      return;
+    }
+    el('pickFallback').hidden = true;
+    if (batch?.items.some(item => ['未发送', '待核对'].includes(item.state))) {
+      const linked = materialUpload.reconnect(batch, files, handles);
+      if (!linked) {
+        notify('没有可唯一确认的原片，请核对文件名、大小和修改时间。未发送任何文件。', true);
+        return;
+      }
+      await saveUpload(batch);
+      await checkBatch();
+      return;
+    }
+    const next = materialUpload.select(files, el('shop').value, libraryIntake.batches);
+    next.items.forEach((item, i) => { item.handle = handles[i]; });
+    await saveUpload(next);
+    resetReport();
+    batch = next;
+    controls();
+    await sendPending();
+  }
+
+  function chooseFiles() {
+    if (!window.showOpenFilePicker) {
+      el('files').click();
+      return;
+    }
+    // Open directly in the click handler to retain the browser's user activation.
+    const picked = window.showOpenFilePicker({
+      multiple: true,
+      types: [{ description: '原片', accept: { 'video/*': ['.mp4', '.mov', '.m4v', '.webm'] } }],
+    });
+    run(async () => {
+      try {
+        const handles = await picked;
+        const files = [];
+        for (let i = 0; i < handles.length; i += 32) {
+          const part = handles.slice(i, i + 32);
+          files.push(...await Promise.all(part.map(handle => handle.getFile())));
+        }
+        const shop = el('shop').value;
+        await withUploadLock(shop, () => acceptFiles(files, handles));
+      } catch (error) {
+        if (error.name !== 'AbortError') {
+          notify(error.message || '原片访问失败，请使用普通选文件方式。', true);
+          el('pickFallback').hidden = false;
+        }
+      }
+    });
+  }
+  el('import').onclick = chooseFiles;
+  el('reconnectUpload').onclick = chooseFiles;
+  el('pickFallback').onclick = () => el('files').click();
+  el('files').onchange = () => {
     const files = Array.from(el('files').files);
     el('files').value = '';
-    if (files.length) {
-      resetReport();
-      batch = materialUpload.select(files, el('shop').value, libraryIntake.batches);
-      controls();
-      await sendPending();
-    }
-  });
+    runUpload(() => acceptFiles(files));
+  };
   async function initialize() {
     const info = await request('/materials/status');
     el('editor').hidden = root !== document || !['18733', '18734'].includes(location.port);
@@ -728,11 +864,11 @@ export function mountReview(root) {
       el('shop').add(new Option('选择店铺', ''));
     }
     info.shops.forEach(shop => el('shop').add(new Option(shop, shop)));
-    await sync();
+    await openShop();
   }
   root.host?.addEventListener('reviewvisible', () => {
     if (!busy && data && !batch && !el('check').checked && !el('note').value && !chosen) {
-      run(() => sync());
+      run(openShop);
     }
   });
   run(initialize);

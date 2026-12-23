@@ -20,6 +20,7 @@
     <div id="indexTools"></div>
     <input id="files" hidden multiple type="file" accept=".mp4,.m4v,.webm,.mov">
     <button id="sync">重新匹配</button>
+    <button id="pickFallback" hidden>普通选文件</button>
     <button id="import" hidden>导入素材</button>
   </div>
 </header>
@@ -33,9 +34,12 @@
   <progress id="batchProgress" value="0" max="1" aria-label="本批已入库文件"></progress>
   <div class="batchFoot">
     <div id="batchCounts"></div>
-    <span id="batchHint" hidden>请保持窗口打开，导入结束后更新下方队列</span>
+    <span id="batchHint" hidden>已保存进度，暂停后可继续</span>
+    <button id="pauseUpload" hidden>暂停导入</button>
     <button id="showIssues" aria-controls="fileDetails" hidden></button>
     <div id="batchActions" hidden>
+      <button id="reconnectUpload" hidden>重新选择原文件</button>
+      <button id="skipUncertain" hidden>保留待核对项，继续未发送文件</button>
       <button id="continueUpload">继续导入未发送文件</button>
       <button id="checkUpload" title="只核对入库结果，不重传文件">仅核对本批，不重传</button>
       <button id="dismissUpload" title="清除本批显示，不删除已入库的原片">清除本批显示</button>

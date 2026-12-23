@@ -13,6 +13,95 @@ const create = () => upload.select(files, '甲', intake.batches);
 const render = () => {};
 const ok = id => ({ added: [{ id, indexState: 'queued' }], errors: [], duplicates: [] });
 
+test('暂停先等当前文件回执，恢复只发后续文件，每次请求前后均保存', async () => {
+  const batch = create();
+  const log = [];
+  const save = async (current, item) => {
+    assert.equal(current, batch);
+    log.push(item.state);
+  };
+  const request = async (path, form) => {
+    if (!form) {
+      return status;
+    }
+    const name = form.get('media').name;
+    log.push(name);
+    if (name === files[0].name) {
+      batch.paused = true;
+    }
+    return ok(name);
+  };
+  await upload.send(batch, request, render, { save });
+  assert.deepEqual(log, ['正在导入', files[0].name, '新增']);
+  batch.paused = false;
+  await upload.send(batch, request, render, { save });
+  assert.deepEqual(log, files.flatMap(file => ['正在导入', file.name, '新增']));
+});
+
+test('续传记录写入失败不能发出请求，回执后落盘失败也不继续下一份', async () => {
+  const batch = create();
+  const sent = [];
+  const request = async (path, form) => {
+    if (!form) {
+      return status;
+    }
+    sent.push(form.get('media').name);
+    return ok('a');
+  };
+  const fail = async () => { throw new Error('无法保存'); };
+  await assert.rejects(upload.send(batch, request, render, { save: fail }), /无法保存/);
+  assert.equal(sent.length, 0);
+  assert.equal(batch.items[0].state, '未发送');
+  const save = async (current, item) => {
+    if (item.state === '新增') {
+      await fail();
+    }
+  };
+  await assert.rejects(upload.send(batch, request, render, { save }), /无法保存/);
+  assert.deepEqual(sent, [files[0].name]);
+  assert.equal(batch.items[0].state, '新增');
+});
+
+test('重开只接回唯一匹配的未完成文件，同名修改、歧义和已完成均不接入', () => {
+  const batch = create();
+  const metadata = ({ name, size, lastModified }) => ({ name, size, lastModified });
+  batch.items.forEach(item => { item.file = metadata(item.file); });
+  batch.items[0].state = '新增';
+  const file = files[1];
+  const changed = new File([file.name], file.name, { lastModified: file.lastModified + 1 });
+  assert.equal(upload.reconnect(batch, [files[0], changed]), 0);
+  assert.equal(upload.reconnect(batch, [file, file]), 0);
+  batch.items.push({ ...batch.items[2] });
+  assert.equal(upload.reconnect(batch, files), 1);
+  assert.equal(batch.items[1].file, file);
+  assert.ok(upload.needsSource(batch.items[2]));
+});
+
+test('文件访问许可丢失可重新选择，跳过缺回执项也不得重传它', async () => {
+  const batch = create();
+  const item = batch.items[1];
+  const { name, size, lastModified } = item.file;
+  item.file = { name, size, lastModified };
+  item.handle = { async getFile() { throw new Error('读取许可已失效'); } };
+  batch.items[0].state = '待核对';
+  const sent = [];
+  const request = async (path, form) => {
+    if (!form) {
+      return status;
+    }
+    sent.push(form.get('media').name);
+    return ok('id');
+  };
+  const options = { skipUncertain: true };
+  await assert.rejects(upload.send(batch, request, render, options), /原片不可读/);
+  assert.equal(sent.length, 0);
+  assert.equal(upload.reconnect(batch, files), 1);
+  await upload.send(batch, request, render, options);
+  assert.deepEqual(sent, files.slice(1).map(file => file.name));
+  assert.equal(batch.items[0].state, '待核对');
+  assert.equal(upload.progress(batch).percent, 66.7);
+});
+
 test('整批进度只用新增与已在库的回执，和当前文件、未发送、识别状态分开', () => {
   const make = (count, state) => Array.from({ length: count }, () => ({ state }));
   const items = [
