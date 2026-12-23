@@ -241,6 +241,78 @@ def protected_fit(shot, size, fit, video):
                 visibleFraction=round(min(factors)/cover,3) if fit=='cover' else 1)
 
 
+MAX_FOREGROUND_ZOOM = 1.50
+
+
+def safe_picture(video, size, bounds, fit):
+    """Protect the selected rectangle. Do not restore excluded captions or cut either edge."""
+    width, height, rate = video
+    left, top, right, bottom = bounds
+    # The input crop and output raster both use even chroma dimensions.
+    cw = 2 * int(width * (right-left) / 2 + 1e-7)
+    ch = 2 * int(height * (bottom-top) / 2 + 1e-7)
+    if min(cw, ch) < 2:
+        raise ValueError('取景区域不足，请扩大范围或更换原片')
+    w, h = size
+    cover = max(w/cw, h/ch)
+    inside = min(w/cw, h/ch)
+    reasons = []
+    if cover > MAX_FOREGROUND_ZOOM:
+        reasons.append('超出放大上限')
+    if cw*h != ch*w:
+        reasons.append('铺满会裁去画面边缘')
+    protected = fit == 'cover' and bool(reasons)
+    scale = min(inside, MAX_FOREGROUND_ZOOM)
+    fw, fh = (2*int(n*scale/2+1e-7) for n in (cw,ch))
+    if min(fw, fh) < 2:
+        raise ValueError('画面比例异常，请更换原片或调整取景区域')
+    return dict(width=width, height=height, fps=rate, protected=protected,
+                fit='contain' if protected else fit, requestedFit=fit,
+                requestedZoom=round(cover, 3), zoom=round(max(fw/cw, fh/ch), 3),
+                requestedVisibleFraction=round(inside/cover, 4), visibleFraction=1,
+                foreground=[fw, fh], sourceCrop=[cw,ch], protection=reasons if protected else [])
+
+
+def preflight(edit, profiles):
+    """Decide all video layouts before any clip is encoded, including reselected shots."""
+    result = []
+    for shot in edit.shots:
+        if shot.generated or shot.source not in profiles:
+            result.append(None)
+            continue
+        box = shot.framing
+        bounds = (box.left,box.top,box.right,box.bottom) if box else (0,0,1,1)
+        result.append(safe_picture(profiles[shot.source], SIZES[edit.ratio], bounds, edit.fit))
+    return result
+
+
+def soft_background(size, foreground, prefix):
+    """Use the same permitted pixels for the blurred canvas and the sharp foreground."""
+    w,h = size
+    fw,fh = foreground
+    # Feather only *outside* the sharp frame. A hard seam against a scaled
+    # background can look like a baked-in bar, especially on moving edges.
+    x = min((w-fw)//4*2, fw//4*2, 48)
+    y = min((h-fh)//4*2, fh//4*2, 48)
+    if not x and not y and (fw,fh)==(w,h):
+        return f'scale={fw}:{fh}:flags=lanczos,setsar=1'
+    layers = (f'split=2[{prefix}bg][{prefix}fg];'
+              f'[{prefix}bg]scale={max(8,w//6)}:{max(8,h//6)}:flags=area,gblur=sigma=9,'
+              f'scale={w}:{h},setsar=1[{prefix}canvas];'
+              f'[{prefix}fg]scale={fw}:{fh}:flags=lanczos,setsar=1')
+    if x or y:
+        width, height = fw+2*x, fh+2*y
+        a = f'min(X,W-1-X)/{x}' if x else '1'
+        b = f'min(Y,H-1-Y)/{y}' if y else '1'
+        layers += (f',format=yuv420p,pad={width}:{height}:{x}:{y},'
+                   f'fillborders=left={x}:right={x}:top={y}:bottom={y}:mode=smear[{prefix}extended];'
+                   f'nullsrc=s={width}x{height},trim=end_frame=1,format=gray,'
+                   f"geq=lum='255*min(1,min({a},{b}))'[{prefix}alpha];"
+                   f'[{prefix}extended][{prefix}alpha]alphamerge')
+    return (layers + f'[{prefix}sharp];'
+            f'[{prefix}canvas][{prefix}sharp]overlay=(W-w)/2:(H-h)/2:shortest=1')
+
+
 def focus_offset(samples,horizontal,fraction):
     """One stable crop for the shot. Look for sustained edges, colour contrast and action."""
     # Work along the axis which will be cropped. Weak or split evidence favours the centre.
@@ -288,14 +360,17 @@ def shot_offset(path,shot,start,duration,profile,size):
     return (shift,.5) if horizontal else (.5,shift)
 
 
-def segment(media, edit, shot, frames, occurrence, dest, tail=0, window=None, fps=FPS, video=None):
+def segment(media, edit, shot, frames, occurrence, dest, tail=0, window=None, fps=FPS, video=None, layout=None):
     w,h = SIZES[edit.ratio]
     seconds = (frames+tail)/fps
     fit=edit.fit
     foreground=f'{w}:{h}'
     if video:
-        profile=protected_fit(shot,(w,h),fit,video)
-        if fit=='contain':
+        profile=layout or protected_fit(shot,(w,h),fit,video)
+        fit=profile['fit']
+        if layout:
+            foreground=':'.join(map(str,profile['foreground']))
+        elif fit=='contain':
             frame=shot.framing
             cw=video[0]*(frame.right-frame.left if frame else 1)
             ch=video[1]*(frame.bottom-frame.top if frame else 1)
@@ -344,7 +419,9 @@ def segment(media, edit, shot, frames, occurrence, dest, tail=0, window=None, fp
                  "force_divisible_by=2,format=yuv420p,tpad=stop_mode=clone:stop_duration=0.18,"
                  f"minterpolate=fps={fps}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,")
     common += f'fps={fps},setsar=1,tpad=stop_mode=clone:stop_duration={seconds},'
-    if shot.poster and not shot.generated:
+    if layout and layout['protected']:
+        graph = common + soft_background((w,h), layout['foreground'], 'safe') + '[scene]'
+    elif shot.poster and not shot.generated:
         graph = (common + f'scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2,'
                  f'pad={w}:{h}:(ow-iw)/2:(oh-ih)/2:color=0xf5f3e9[scene]')
     elif fit == 'cover':
@@ -542,6 +619,15 @@ def render(edit, files, tmp, output, update):
     count = len(edit.shots)
     if any(s.source >= len(files) for s in edit.shots):
         raise ValueError('请检查素材与分镜的对应关系')
+    profiles={}
+    if edit.placement=='feed' and not edit.local_animation:
+        for i in {s.source for s in edit.shots if not s.generated}:
+            if files[i].suffix.lower() in VIDEOS:
+                profiles[i]=video_info(files[i])
+    layouts=preflight(edit, profiles)
+    if profiles:
+        protected=sum(bool(p and p['protected']) for p in layouts)
+        update(5,f'构图预检 · {protected} 镜保留完整取景区域')
     times, tracks, graph, labels = prepare_voice(edit, tmp, update)
     animated=False
     if edit.local_animation:
@@ -551,19 +637,13 @@ def render(edit, files, tmp, output, update):
         animated=wan_local.animate(edit,files,times,tmp,update)
     seconds = times[-1] // FPS
     clock=times
-    profiles={}
     fps=FPS
-    if edit.placement=='feed' and not animated:
-        for i in {s.source for s in edit.shots if not s.generated}:
-            if files[i].suffix.lower() in VIDEOS:
-                profiles[i]=video_info(files[i])
-        if profiles:
-            # The storyboard and audio keep their 24-tick clock. Convert absolute
-            # boundaries once, never accumulate rounding errors across cuts.
-            rate=max(v[2] for v in profiles.values())
-            fps=max(24,min(60,round(rate)))
-            times=[round(t*fps/FPS) for t in clock]
-            update(10,f'画质保护 · {fps} 帧/秒，逐镜检查放大倍率')
+    if profiles:
+        # Convert absolute boundaries once, never accumulate rounding errors across cuts.
+        rate=max(v[2] for v in profiles.values())
+        fps=max(24,min(60,round(rate)))
+        times=[round(t*fps/FPS) for t in clock]
+        update(10,f'画质保护 · {fps} 帧/秒，已预检画面边缘和放大倍率')
     timing = {'cuts':[frame / fps for frame in times], 'seconds':seconds,'fps':fps,
               'voiced':bool(labels),'animated':animated}
     group, lengths = [], []
@@ -598,7 +678,7 @@ def render(edit, files, tmp, output, update):
         # Blank script entries intentionally clear the previous subtitle.
         window={}
         timing.setdefault('windows',[]).append(window)
-        if segment(cache[index],edit,display,b-a,used.get(index,0),part,tail,window,fps,profiles.get(index)):
+        if segment(cache[index],edit,display,b-a,used.get(index,0),part,tail,window,fps,profiles.get(index),layouts[j]):
             timing.setdefault('interpolated',[]).append(j+1)
         used[index] = used.get(index,0)+1
         group.append(part)

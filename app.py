@@ -1216,12 +1216,7 @@ def check_assist_sources(slots,item_id,brief):
     if len(groups)>1:
         raise ValueError('原片同款组不一致')
     brief.names=[item['name'] for item in items]
-    if brief.fit == 'cover' and brief.ratio == '3:4':
-        import engine
-        width,height = engine.SIZES[brief.ratio]
-        sizes = [engine.video_info(library.source(slot))[:2] for slot in slots]
-        if all(max(width/w,height/h) > 1.55 for w,h in sizes):
-            brief.fit = 'contain'
+    # Per-shot layout is decided once the actual timeline and clean rectangles are known.
 
 
 def plan_and_render(key,brief,inputs,tmp,form,slots,item_id):

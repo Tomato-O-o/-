@@ -182,6 +182,99 @@ class AutoCutTest(unittest.TestCase):
             self.assertEqual(profile['fit'],mode)
         self.assertLess(engine.framing_cost(1080,1920,(1080,1920)),engine.framing_cost(720,960,(1080,1920)))
 
+    def test_preflight_protects_each_selected_rectangle_before_encoding(self):
+        from planner import Framing
+        edit=Edit(placement='feed',ratio='3:4',shots=[
+            Shot(source=0,text=''),
+            Shot(source=0,text='',framing=Framing(top=.1,bottom=.65)),
+            Shot(source=1,text=''),Shot(source=2,text='')])
+        pictures=engine.preflight(edit,{0:(720,960,30),1:(1280,1280,24),2:(854,480,30)})
+        self.assertEqual([p['protected'] for p in pictures],[False,True,True,True])
+        self.assertEqual(pictures[1]['sourceCrop'],[720,528])
+        self.assertEqual(pictures[1]['foreground'],[1080,792])
+        self.assertEqual(pictures[2]['requestedVisibleFraction'],.75)
+        self.assertEqual(pictures[3]['requestedZoom'],3)
+        for picture in pictures:
+            self.assertLessEqual(picture['zoom'],1.5)
+            self.assertEqual(picture['visibleFraction'],1)
+            self.assertTrue(all(v%2==0 for v in picture['foreground']))
+        self.assertEqual(edit.fit,'cover')
+        self.assertEqual(edit.shots[1].framing.top,.1)
+        # A bad final shot must stop even the first encode.
+        with patch.object(engine,'video_info',side_effect=[(720,960,30),(1280,1280,30),(1,1,30)]), \
+                patch.object(engine,'segment') as encode, self.assertRaisesRegex(ValueError,'取景区域'):
+            engine.render(edit,[self.folder/f'{i}.mp4' for i in range(3)],self.folder,
+                          self.folder/'test.mp4',lambda *args:None)
+        encode.assert_not_called()
+
+    def test_preflight_honours_explicit_contain_and_never_enlarges_past_limit(self):
+        for size in engine.SIZES.values():
+            for w,h in [(698,930),(1080,1920),(480,854),(3840,2160),(1280,1280)]:
+                for mode in ('cover','contain'):
+                    picture=engine.safe_picture((w,h,30),size,(.05,.07,.95,.94),mode)
+                    if mode=='contain':
+                        self.assertFalse(picture['protected'])
+                    for pixels,native,limit in zip(picture['foreground'],picture['sourceCrop'],size):
+                        self.assertLessEqual(pixels,native*1.5)
+                        self.assertLessEqual(pixels,limit)
+                    self.assertEqual(picture['visibleFraction'],1)
+
+    def test_preview_only_stops_after_inspection_but_keeps_actionable_retries(self):
+        for defect,expected in [({},1),({'texture':0},2),({'replace':True},2),({'borderCheck':'左右'},2)]:
+            with self.subTest(defect=defect):
+                edit=Edit(placement='feed',review=True,auto_check=True,voice=False,music=False,
+                          shots=[Shot(source=0,text=''),Shot(source=1,text='')])
+                trace=dict(previewOnly=True,inventory=[dict(assetId='a'),dict(assetId='b')])
+                def versions(*args):
+                    for i in range(3):
+                        rows=[dict(assetId=k,licensed=True,type='视频',previewOnly=True,
+                                   start=n*2,end=n*2+2,name=k) for n,k in enumerate('ab')]
+                        if i==0:
+                            rows[0].update(defect)
+                        yield edit,rows
+                def fake(proposal,files,stage,movie,update):
+                    movie.write_bytes(b'mock')
+                    return dict(seconds=4,fps=30,cuts=[0,2,4],windows=[{},{}])
+                def inspect(movie,rows,shots,trace,edit,report):
+                    if rows[0].get('replace'):
+                        report['problems'].append('需要换镜')
+                with tempfile.TemporaryDirectory() as tmp, patch('autocut.candidates',versions), \
+                        patch('autocut.inspect_pixels') as pixels, patch('editorial.review',side_effect=inspect) as review, \
+                        patch('reel_guard.audit') as audit:
+                    takes,batch=autocut.produce(edit,[],[],Path(tmp),trace,Path(tmp),lambda *a:None,fake)
+                self.assertEqual((batch['rendered'],batch['accepted'],len(takes)),(expected,0,1))
+                self.assertEqual((pixels.call_count,review.call_count,audit.call_count),(expected,)*3)
+                self.assertIn('试剪',takes[0][2]['inspection']['problems'][0])
+        for field,value in [('overlap',55),('internal',20),('copy',85),('share',76),('rejectedOverlap',35)]:
+            self.assertTrue(autocut.preview_needs_recut([], {field:value}))
+
+    def test_protected_canvas_does_not_crush_dark_background_to_black(self):
+        import numpy as np
+        pattern='color=c=0x262626:s=320x240:r=24:d=1'
+        graph=engine.soft_background((360,480),(360,270),'edge')
+        raw=engine.ff('-f','lavfi','-i',pattern,'-filter_complex',graph,
+                      '-frames:v','1','-pix_fmt','gray','-f','rawvideo','pipe:1')
+        pixels=np.frombuffer(raw,np.uint8).reshape(480,360)
+        self.assertLess(abs(float(pixels[-1].mean())-float(pixels[240].mean())),4)
+
+    def test_combined_preview_retains_both_edges_and_excludes_old_text_area(self):
+        import local_proof
+        import numpy as np
+        source=self.folder/'low.mp4'
+        # The side stripes touch both outer edges. Yellow is outside the allowed frame.
+        pattern=('color=c=green:s=320x240:r=30:d=5,drawbox=w=32:h=ih:c=red:t=fill,'
+                 'drawbox=x=288:w=32:h=ih:c=blue:t=fill,drawbox=y=184:w=iw:h=56:c=yellow:t=fill')
+        engine.ff('-f','lavfi','-i',pattern,'-c:v','libx264',source)
+        movie=local_proof.render({'asset':source},[('asset',0,2,0,.75,''),
+                                                   ('asset',2,3,0,.75,'')],self.folder,5)
+        raw=engine.ff('-i',movie,'-vf','fps=1,format=rgb24','-f','rawvideo','pipe:1')
+        frames=np.frombuffer(raw,np.uint8).reshape(-1,960,720,3)
+        self.assertEqual(len(frames),5)
+        # 320 x 180 fits as 480 x 270, aligned at x=120. Never stretch it to 720.
+        self.assertGreater(frames[:,470:490,123:145,0].mean(),210)
+        self.assertGreater(frames[:,470:490,575:597,2].mean(),210)
+        self.assertFalse(np.any((frames[:,:,:,0]>200) & (frames[:,:,:,1]>200)))
+
     def test_focus_tracks_asymmetric_detail_and_checks_borders(self):
         import numpy as np
         frames=np.zeros((3,96,96,3),np.uint8)
@@ -228,9 +321,12 @@ class AutoCutTest(unittest.TestCase):
         self.assertEqual(engine.video_info(out),(1080,1920,30))
         self.assertEqual(timing['cuts'],[0,3,5])
         picture=timing['windows'][0]['picture']
-        self.assertFalse(picture['protected'])
-        self.assertEqual((picture['zoom'],picture['fit']),(2,'cover'))
-        self.assertEqual(picture['visibleFraction'],.75)
+        self.assertEqual((picture['requestedZoom'],picture['requestedFit']),(2,'cover'))
+        self.assertEqual(picture['requestedVisibleFraction'],.75)
+        self.assertTrue(picture['protected'])
+        self.assertEqual((picture['zoom'],picture['fit']),(1.5,'contain'))
+        self.assertEqual(picture['visibleFraction'],1)
+        self.assertEqual(picture['foreground'],[1080,1440])
         old=autocut.history(self.folder)
         self.assertEqual(len(old),1)
         self.assertGreater(len(old[0][1]),10)

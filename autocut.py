@@ -527,7 +527,7 @@ def assessment(sources,shots,past,review='',fps=None):
         warnings.append('没有讲解文案，请核对画面是否提供足够的商品信息。')
     if not past:
         warnings.append('没有可比对的历史取材记录。')
-    data.update(problems=problems,warnings=warnings)
+    data.update(problems=problems,warnings=warnings,rejectedOverlap=rejected_match)
     return data
 
 
@@ -748,6 +748,23 @@ def candidates(edit,trace,assets,files,past):
             break
 
 
+def preview_needs_recut(sources, report):
+    """Retry a preview for a specific correctable defect, never for its authorization status."""
+    if (report.get('overlap', 0) >= 55 or report.get('internal', 0) >= 20
+            or report.get('copy', 0) >= 85 or report.get('share', 0) > 75
+            or report.get('rejectedOverlap', 0) >= 35):
+        return True
+    if (report.get('continuity') or {}).get('conflict'):
+        return True
+    for row in sources:
+        if row.get('replace') or row.get('borderCheck') or row.get('texture',10) < 1.2:
+            return True
+        if (row.get('outPoint') and
+                (row['outPoint']-row['inPoint'])/max(.01,row.get('speed',1))+.32 < row['end']-row['start']):
+            return True
+    return False
+
+
 def produce(edit,assets,files,tmp,trace,folder,progress,renderer):
     """Plan up to two replacements locally. Rejected videos stay in the job folder."""
     if trace.get('mixes'):
@@ -760,7 +777,6 @@ def produce(edit,assets,files,tmp,trace,folder,progress,renderer):
     reasons=[]
     rendered=0
     last_error=''
-    dimensions={}
     for n,(proposal,sources) in enumerate(candidates(edit,trace,assets,files,past),1):
         shots=flowtrace.storyboard(proposal)
         description='初选' if n==1 else f'重新选镜 {n-1}'
@@ -771,19 +787,6 @@ def produce(edit,assets,files,tmp,trace,folder,progress,renderer):
             attempts.append(description+' · '+last_error)
             continue
         estimated=assessment(sources,shots,past)
-        if (preview and trace.get('editorialPlan') and proposal.fit=='cover' and
-                all(s.anchor is not None and not s.generated and not s.model_clip for s in proposal.shots)):
-            # Only skip when actual source dimensions alone force at least as many
-            # failures as the best retained preview. Never pass based on estimates.
-            over=0
-            for shot in proposal.shots:
-                if shot.source not in dimensions:
-                    dimensions[shot.source]=engine.video_info(files[shot.source])
-                picture=engine.protected_fit(shot,engine.SIZES[proposal.ratio],proposal.fit,dimensions[shot.source])
-                over+=picture['zoom']>1.55
-            if over and over>=len(preview[2]['inspection']['problems']):
-                attempts.append(description+f' · 原片尺寸预检淘汰 · {over} 镜必然放大过多')
-                continue
         if estimated['problems'] and (accepted or (preview and
                 len(estimated['problems'])>=len(preview[2]['inspection']['problems']))):
             reasons=estimated['problems']
@@ -844,6 +847,10 @@ def produce(edit,assets,files,tmp,trace,folder,progress,renderer):
             attempts.append(description+' · 预览 · '+' '.join(reasons))
             if not preview or len(reasons)<len(preview[2]['inspection']['problems']):
                 preview=item
+            if (trace.get('previewOnly') and edit.batch_size == 1
+                    and not preview_needs_recut(sources, report)):
+                attempts.append('已完成仅供预览的实片质检，无需再次渲染')
+                break
             if (not report.get('videos') or len({r['assetId'] for r in trace.get('inventory',[]) if r.get('assetId')})<=1 or
                     all('授权' in text or '未确认同款' in text for text in reasons)):
 

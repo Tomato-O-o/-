@@ -132,6 +132,7 @@ def prepare(item, shots, note, *, story=None):
 
 def render(sources, shots, tmp, seconds):
     args, graph = [], []
+    dimensions = {}
     for i, (key, offset, duration, top, bottom, text) in enumerate(shots):
         if not (
             0 <= top < bottom <= 1
@@ -142,6 +143,9 @@ def render(sources, shots, tmp, seconds):
             and duration >= len(text) * 0.16
         ):
             raise ValueError("分镜时长、字幕或取景区域无效")
+        if key not in dimensions:
+            dimensions[key] = engine.video_info(sources[key])
+        layout = engine.safe_picture(dimensions[key], (720,960), (0,top,1,bottom), 'contain')
         caption = tmp / f"{i}.png"
         engine.subtitle(
             caption, text, 720, 960, guanghe=True, accent=i == 0, lower=True
@@ -166,11 +170,10 @@ def render(sources, shots, tmp, seconds):
             [
                 (
                     f"[{2 * i}:v]fps=30,setsar=1,crop=iw:ih*{bottom - top:.5f}:0:ih*{top},"
-                    f"setpts=PTS-STARTPTS,split=2[bg{i}][fg{i}]"
+                    "setpts=PTS-STARTPTS,"
+                    + engine.soft_background((720,960), layout['foreground'], f'proof{i}')
+                    + f"[base{i}]"
                 ),
-                f"[bg{i}]scale=180:240,boxblur=12:2,eq=brightness=-0.24,scale=720:960[b{i}]",
-                f"[fg{i}]scale=720:960:force_original_aspect_ratio=decrease:force_divisible_by=2[f{i}]",
-                f"[b{i}][f{i}]overlay=(W-w)/2:(H-h)/2:shortest=1[base{i}]",
                 f"[base{i}][{2 * i + 1}:v]overlay=0:0,setsar=1,format=yuv420p[v{i}]",
             ]
         )
