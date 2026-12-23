@@ -3,6 +3,7 @@
 import json
 import re
 from collections import defaultdict
+from dataclasses import dataclass
 from functools import lru_cache
 
 import clip_evidence
@@ -134,23 +135,110 @@ def free_segment(row, held):
     )
 
 
-def matches(row, target, confirmed, *, scores=None):
+@dataclass(frozen=True)
+class SubjectDecision:
+    role: str
+    reason: str
+    visual_label: str = ''
+
+
+def observed_events(key):
+    """Read trusted object/action pairs without using the listing or OCR as a label."""
+    if not re.fullmatch('[0-9a-f]{64}', key) or not b.P0.is_file():
+        return
+    with b.connect(b.P0) as db:
+        tables = db.execute("select count(*) from sqlite_master where type='table' and name in ('asset','event')")
+        if tables.fetchone()[0] != 2:
+            return
+        for row in db.execute(
+            """select e.id,e.start,e.stop,e.record from event e join asset a on a.k=e.k
+               where a.state='成功' and e.k=? and e.conflict=0 order by e.start""", (key,)
+        ):
+            e = json.loads(row["record"])
+            if (e.get("id"), e.get("k"), e.get("start"), e.get("end")) == (
+                row["id"], key, row["start"], row["stop"]
+            ):
+                yield e
+
+
+def visual_detail(raw, candidates):
+    """Require the complete object in two separate, clear physical shots."""
+    evidence = defaultdict(list)
+    for e in observed_events(raw["id"]):
+        if (e.get("k") != raw["id"] or e.get("source") not in TRUST
+                or e.get("independent") != "可独立候选"
+                or e.get("objects", e.get("rawObjects")) != e.get("rawObjects")
+                or not e.get("physical") or not e.get("rawActions") or e.get("risk")
+                or not any(e["start"] <= lo <= e["at"] < hi <= e["end"]
+                           for lo, hi in e.get("safe", []))):
+            continue
+        actions = " ".join(e["rawActions"])
+        if (not re.search("展示|特写|拿起|摆放|取出|掰开|陈列", actions)
+                or re.search("剥壳|去壳|切片|下锅|泡发|搅拌|制作|加工", actions)):
+            continue
+        objects = set(e.get("rawObjects", []))
+        for label in candidates:
+            # Do not combine a primary object with the shape or colour of a garnish.
+            if label not in objects or any(not PROPS.fullmatch(x) for x in objects - {label}):
+                continue
+            for prior in evidence[label]:
+                if (prior["end"] <= e["start"]
+                        and set(prior["physical"]).isdisjoint(e["physical"])
+                        and (not e.get("legacy") or e["legacy"] != prior.get("legacy"))):
+                    return label
+            evidence[label].append(e)
+    return ''
+
+
+def subject_decision(row, target, confirmed=False, *, scores=None):
     raw = row.get("_beforeBinding", row)
     name = sku_match.known(raw)
-    if not name or sku_match.variant_problem(raw, target):
-        return False
-    if len(sku_match.images.usable_views(raw)) < 2:
-        return False
-    if scores is None and not sku_match.visual_identity(raw):
-        return False
+    if not name or len(sku_match.images.usable_views(raw)) < 2:
+        return SubjectDecision("identity", "缺少独立主体画面")
+    if problem := sku_match.role_problem(raw, target):
+        return SubjectDecision("context", problem)
+    if sku_match.form_conflict(raw, target[2]):
+        return SubjectDecision("conflict", "原片与目标形态冲突")
+    visual = sku_match.match_name(raw.get("_visualProduct") or "")
+    if (raw.get("canonical_source") in sku_match.labels.TEXT and visual
+            and not sku_match.same_subject(visual, name)
+            and not sku_match.coarse_match(visual, name)
+            and not (name.endswith(visual) or visual.endswith(name))
+            and not sku_match.same_subject(visual, target[1])):
+        return SubjectDecision("conflict", "画面主体与文字识别不同")
+    short = sku_match.short_subject(name, target)
+    candidates = sku_match.visual_requirements(target) or ((target[1],) if short else ())
+    label = ''
+    if candidates:
+        if name in candidates and sku_match.visual_identity(raw) and not short:
+            label = name
+        else:
+            label = visual_detail(raw, candidates)
+    kind, problem = sku_match.variant_issue(raw, target, visual_label=label)
+    if problem:
+        return SubjectDecision(kind, problem)
+    if not label and scores is None and not sku_match.visual_identity(raw):
+        return SubjectDecision("identity", "没有独立视觉依据")
+    if candidates and not label:
+        return SubjectDecision("detail", "缺少与主体同镜的指定形态或加工状态")
     if sku_match.coarse_match(name, target[1]):
-        return sku_match.exact_reference(scores)
-    tier, _, _ = sku_match.compare(raw, name, target)
-    return (
-        tier == sku_match.HIGH
-        and sku_match.same_subject(name, target[1])
-        and (confirmed or raw.get("canonical_source") in sku_match.STRONG)
-    )
+        if sku_match.exact_reference(scores):
+            return SubjectDecision("primary", "主图和独立视角一致")
+        return SubjectDecision("identity", "大类不能证明具体商品")
+    tier, reason, _ = sku_match.compare(raw, name, target, visual_label=label)
+    if tier != sku_match.HIGH or not (sku_match.same_subject(name, target[1]) or short and label):
+        return SubjectDecision("identity" if tier == sku_match.WAIT else "conflict", reason)
+    if not confirmed and raw.get("canonical_source") not in sku_match.STRONG:
+        # Existing formally verified sources can use an independent visual label,
+        # but cannot start a new unattended trial through this branch.
+        if sku_match.visual_identity(raw) and name == target[1]:
+            return SubjectDecision("formal_only", "仅核对既有正式组，不授予试剪")
+        return SubjectDecision("identity", "原片主体来源待核")
+    return SubjectDecision("primary", reason, label)
+
+
+def matches(row, target, confirmed, *, scores=None):
+    return subject_decision(row, target, confirmed, scores=scores).role == "primary"
 
 
 def subject(e, term):

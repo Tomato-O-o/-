@@ -32,11 +32,79 @@ class RetrievalTest(unittest.TestCase):
             (rp, 'trial_priority', (1, True)),
         ):
             self.enterContext(patch.object(module, name, return_value=result))
+        self.enterContext(patch.object(rp.scene_mix, "observed_events", return_value=[]))
         self.photo = self.enterContext(patch.object(rp, 'photo', return_value=None))
 
     def pick(self, title):
         self.saved['name'] = title
         return rp.picker('S', SimpleNamespace(name=title, id='123', imageUrl=''))
+
+    def test_claims_cannot_replace_vision_or_override_history(self):
+        self.assertTrue(self.pick("特级有机黑豆")["rows"][0]["selectedMatch"]["strong"])
+        self.raw.update(canonical_source="OCR+口播", canonical_evidence=["有机黑豆"] * 2)
+        self.assertFalse(self.pick("特级有机黑豆")["rows"])
+        self.raw["_visualProduct"] = "黑豆"
+        self.assertTrue(self.pick("特级有机黑豆")["rows"][0]["sourceFit"]["trial"])
+        self.held.add(self.raw["id"])
+        self.assertEqual(self.pick("有机黑豆")["sourceGapCode"], "HISTORY")
+
+    def test_sales_suffix_is_not_a_finished_product_and_location_needs_support(self):
+        self.assertFalse(product_query.parse("黄豆无蔗糖").auxiliary_for("黄豆"))
+        self.assertTrue(product_query.parse("产自东北黄豆").presentation_prefix("黄豆"))
+        self.assertFalse(product_query.parse("产自东北烘烤黄豆").presentation_prefix("黄豆"))
+        self.assertFalse(product_query.parse("产自东北原味黄豆").presentation_prefix("黄豆"))
+        self.assertIn("果蔬干", sm.visual_requirements(("果蔬干", "果蔬", "未明确")))
+
+    def test_role_spans_and_phrase_boundaries(self):
+        query = product_query.parse("特级烘烤腰果搭配酱料包")
+        self.assertIn("工艺", [role for role, *_ in query.spans])
+        for _, start, stop, word in query.spans:
+            self.assertEqual(query.title[start:stop], word)
+        for title in ("黄豆搭配去壳果仁", "天然黄豆赠送调料包", "黄豆官方旗舰店果仁"):
+            self.assertEqual(sm.profile(title)[1:], ("黄豆", "未明确"))
+        self.assertTrue(product_query.parse("玉米专用粉").auxiliary_for("玉米"))
+
+    def test_source_conflicts_cannot_be_restored_by_delivery_or_exact_photo(self):
+        self.photo.return_value = self.vector
+        for title, name, seen in (
+            ("木耳开袋即食", "木耳", "泡发后入汤"),
+            ("月牙饼干", "饼干", "普通条状"),
+            ("烘烤腰果", "腰果", "剥开生果"),
+            ("手工螺旋形面条", "面条", "细长面条"),
+            ("紫色饼干", "饼干", "白色饼干"),
+            ("玉米专用粉", "玉米", "玉米"),
+        ):
+            with self.subTest(title=title), patch.object(
+                rp.material_match, "delivery_groups", return_value={self.raw["id"]: "old"}
+            ):
+                self.raw.update(canonical_product=name, canonical_source="OCR+口播",
+                                canonical_evidence=[seen, "OCR " + title, "口播 " + title])
+                result = self.pick(title)
+                self.assertEqual(result["rows"], [])
+                self.assertEqual(result["sourceGapCode"], "EVIDENCE")
+                self.assertEqual(sum(result["sourceEvidence"].values()), 1)
+
+    def test_photo_and_text_cannot_override_visual_counterevidence(self):
+        self.photo.return_value = self.vector
+        self.raw.update(canonical_source="OCR+口播", canonical_evidence=["黑豆"] * 2,
+                        _visualProduct="水杯")
+        self.assertEqual(self.pick("黑豆")["sourceEvidence"], {"conflict": 1})
+        self.raw.update(_visualProduct="黑豆")
+        self.assertFalse(self.pick("黑豆干片")["rows"])
+
+    def test_short_form_needs_independent_same_object_views(self):
+        self.raw.update(canonical_product="柠檬", canonical_source="OCR+口播",
+                        canonical_evidence=["柠檬脆片"] * 3, _visualProduct="柠檬")
+        with patch.object(rp.scene_mix, "observed_events", return_value=[]):
+            self.assertFalse(self.pick("柠檬脆片")["rows"])
+        with patch.object(rp.scene_mix, "visual_detail", return_value="柠檬脆片"):
+            row = self.pick("柠檬脆片")["rows"][0]
+            self.assertTrue(row["sourceFit"]["trial"])
+            self.assertTrue(row["selectedMatch"]["strong"])
+            self.assertFalse(row["deliveryGroup"])
+            self.assertEqual(row["sourceFit"]["visualLabel"], "柠檬脆片")
+            self.raw["canonical_evidence"] = ["面团加工"]
+            self.assertFalse(self.pick("柠檬脆片")["rows"])
 
     def test_primary_and_roles(self):
         query = product_query.parse('荞麦面干拌面家用酱料包袋装')
@@ -57,6 +125,7 @@ class RetrievalTest(unittest.TestCase):
         score.assert_called_once()
         self.assertFalse(result['rows'])
         self.assertEqual(result['sourceGapCounts'], {'identity': 1})
+        self.assertEqual(result['sourceEvidence'], {'conflict': 1})
 
     def test_longer_visual_subject_and_mixed_selection(self):
         self.raw['canonical_product'] = '香酥黑豆'

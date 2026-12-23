@@ -43,6 +43,28 @@ def shot(role, start, units, action):
 
 
 class MixTest(unittest.TestCase):
+    def test_visual_detail_uses_distinct_physical_shots_and_local_objects(self):
+        key = "b" * 64
+        raw = {"id": key}
+        first = {"k": key, "start": 0, "end": 900, "at": 300, "safe": [[0, 900]], "physical": [0],
+                     "source": "多模态抽帧", "rawObjects": ["芒果脆片"], "rawActions": ["展示"],
+                     "independent": "可独立候选", "risk": [], "legacy": [0, 900]}
+        second = dict(first, start=900, end=2000, at=1200, safe=[[900, 2000]],
+                      physical=[1], legacy=[900, 2000])
+
+        def proof(other):
+            with patch.object(mix, "observed_events", return_value=[first, other]):
+                return mix.visual_detail(raw, ("芒果脆片",))
+
+        self.assertEqual(proof(second), "芒果脆片")
+        for changes in ({"k": "c" * 64}, {"physical": [0]}, {"at": 0}, {"legacy": [0, 900]},
+                        {"rawObjects": ["芒果", "脆片"]}, {"rawObjects": ["芒果脆片", "配菜"]},
+                        {"rawActions": ["切片制作"]}, {"source": "本地推测"},
+                        {"rawObjects": [], "speech": "芒果脆片", "ocr": "芒果脆片"},
+                        {"risk": ["模糊或黑帧"]}, {"independent": "仅供搭配"}):
+            with self.subTest(changes=changes):
+                self.assertFalse(proof(dict(second, **changes)))
+
     def test_relations(self):
         tea = event(["茶汤", "白杯"], ["倒茶"])
         cut = event(["青椒", "菜刀", "砧板"], ["切丝"])

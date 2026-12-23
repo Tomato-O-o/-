@@ -54,12 +54,14 @@ def profile(title):
     query = product_query.parse(title)
     text = query.title
     term = match_name(query.primary())
-    main = text
-    if query.uses:
-        main = product_query.CONTEXT.split(text, 1)[0]
-    if query.accessories and term and term in query.head and not product_query.ACCESSORY.search(term):
-        main = product_query.ACCESSORY.split(main, 1)[0]
-    physical = form(term if query.leading else main)
+    main = query.phrase(term)
+    physical = form(main)
+    # Explicit shell state may follow a sales boundary. A trailing ingredient
+    # ending in 仁, on the other hand, must not change the form of the main item.
+    clause = product_query.CONTEXT.split(text, 1)[0]
+    if (product_query.SHELLED.search(clause) or product_query.IN_SHELL.search(clause)
+            or '夹心' in clause):
+        physical = form(clause)
     if query.leading and term.endswith('面'):
         physical = '主食面条'
     if physical == '未明确':
@@ -72,7 +74,8 @@ def interpretation(query, raw, scores):
     target = profile(query.title)
     word = known(raw)
     term = target[1]
-    if not word or same_subject(word, term) or not query.describes(word):
+    if (not word or same_subject(word, term) or not query.describes(word)
+            or query.auxiliary_for(term)):
         return target
     # A verified longer listing name must occur as a unit, not in the usage tail.
     specific = (len(word) > len(term) and
@@ -134,59 +137,116 @@ def form_conflict(item, wanted):
     return any({actual,wanted} == {a,b} for a,b in OPPOSITES)
 
 
-def variant_problem(item, target):
-    """Resolve explicit conflicts before considering a photo or a prior binding."""
+def visual_requirements(target):
+    """Names which must describe the object itself, not a separate prop or action."""
+    title, term, wanted = target
+    q = product_query.parse(title)
+    prefix = q.modifier(term) if term and term in q.head else ''
+    if wanted == '去壳' and term and term + '仁' in q.head:
+        return (term + '仁', '去壳' + term)
+    if term.endswith(('脆片', '干片', '切片')):
+        return (term,)
+    suffix = q.head.partition(term)[2] if term else ''
+    if re.match(r'干(?!货|拌|炒|煮|净)', suffix) and not suffix.startswith('干片'):
+        return (term + '干', '干制' + term)
+    if shape := product_query.SHAPE.match(suffix):
+        return (term + shape[0],)
+    shape = product_query.SHAPE.search(prefix)
+    if shape:
+        return (shape[0] + term,)
+    process = product_query.PROCESS.search(prefix)
+    if process:
+        return (prefix + term,)
+    # A compound recipe with a different visible body is not a generic staple.
+    if (len(prefix) >= 4 and labels.NAMES.search(prefix)
+            and (wanted == '主食面条' or re.search(r'果蔬|蔬菜|多色|混合|纯[红黄绿蓝紫黑白]色', title))):
+        return (prefix + term,)
+    if colour := q.colour(term):
+        return (colour[0][0] + term, colour[0][0] + '色' + term)
+    return ()
+
+
+def short_subject(name, target):
+    """Generate a lead only. A full visual label is still required at source."""
+    _, term, _ = target
+    return bool(len(name) >= 2 and name != term and
+                (term in (name + '脆片', name + '切片', name + '干片', name + '仁')
+                 or re.sub(r'(?<=.)[大中小](?=.$)', '', term) == name))
+
+
+def role_problem(raw, target):
+    title, term, _ = target
+    query = product_query.parse(title)
+    if query.auxiliary_for(term):
+        return '制作辅料与制成品主体不同'
+    seen = ' '.join(x for x in raw.get('canonical_evidence') or [] if isinstance(x, str))
+    if product_query.READY.search(title) and re.search(r'泡发|入汤|下锅煮|加入.{0,3}汤', seen):
+        return '仅有泡发或烹煮用途，不能替代即食成品'
+    return ''
+
+
+def variant_problem(item, target, *, visual_label=''):
+    return variant_issue(item, target, visual_label=visual_label)[1]
+
+
+def variant_issue(item, target, *, visual_label=''):
+    """Return a stable reason group independently of the message shown to users."""
     title, term, wanted = target
     raw = item.get('_beforeBinding', item)
+    if problem := role_problem(raw, target):
+        return 'context', problem
     if form_conflict(raw, wanted):
-        return '原片形态与绑定商品冲突'
+        return 'conflict', '原片形态与绑定商品冲突'
     name = known(raw)
     seen = ' '.join(x for x in raw.get('canonical_evidence') or [] if isinstance(x,str))
-    observed = labels.normalize_name(name + ' ' + seen)
+    observed = labels.normalize_name(f'{name} {seen} {visual_label}')
     query = product_query.parse(title)
-    if query.missing_variant(term, observed):
-        return '原片未能证实商品指定的颜色或口味'
-    if (wanted == '去壳' and term and term + '仁' in query.head
-            and not (raw.get('product_form') == '去壳' or term + '仁' in observed
-                     or product_query.SHELLED.search(observed))):
-        return '原片未能证实净仁形态'
+    state = query.variant_state(term, observed)
+    if state == 'conflict':
+        return 'conflict', '原片颜色或口味与商品冲突'
+    if state == 'unknown':
+        return 'identity', '原片未能证实商品指定的颜色或口味'
     # Peeling in the footage is evidence of the incoming form, not the delivered form.
     shell = product_query.IN_SHELL.search(observed) or re.search(
         r'(?<!已)(?<!未)剥壳(?:过程|特写|试吃|后)', observed)
+    if wanted == '去壳' and shell:
+        return 'conflict', '原片带壳，与商品的去壳要求冲突'
     if wanted == '去壳' and product_query.SHELLED.search(title) and raw.get('product_form') != '去壳' and not (
             product_query.SHELLED.search(observed) or re.search(r'果仁|已剥好', observed)):
-        return '原片缺少去壳形态依据'
-    if wanted == '去壳' and shell and not product_query.SHELLED.search(observed):
-        return '原片带壳，与商品的去壳要求冲突'
+        return 'identity', '原片缺少去壳形态依据'
+    if (wanted == '去壳' and term and term + '仁' in query.head
+            and not (raw.get('product_form') == '去壳' or term + '仁' in observed
+                     or product_query.SHELLED.search(observed))):
+        return 'identity', '原片未能证实净仁形态'
     if wanted == '带壳' and product_query.SHELLED.search(observed) and not shell:
-        return '原片已去壳，与商品的带壳要求冲突'
+        return 'conflict', '原片已去壳，与商品的带壳要求冲突'
     for pattern in VARIANT_CUES:
         requested = set(re.findall(pattern, title))
         actual = set(re.findall(pattern, observed))
         if requested and actual and requested.isdisjoint(actual):
-            return '原片包装、口味、规格或尺寸与商品描述不符'
+            return 'conflict', '原片包装、口味、规格或尺寸与商品描述不符'
     if not needs_detail(term):
-        return ''
+        return '', ''
     detected = (raw.get('_observedFood') or [''])[0]
     if detected and not same_subject(detected, term):
-        return f'原片中的{detected}与{term}不符'
+        return 'conflict', f'原片中的{detected}与{term}不符'
     if (raw.get('canonical_source') not in STRONG - {'人工绑定'}
             or re.search('不是|并非|未见|未显示|无法确认', observed)
             or (term not in observed and not same_subject(name, term))):
-        return '缺少独立的原片证据，请补' + supplement(term)
+        return 'identity', '缺少独立的原片证据，请补' + supplement(term)
     if not re.search('粉$|面团$',term) and re.search('预拌粉|面粉|揉面|面团|面包粉|发酵粉',observed):
-        return '原料或加工过程不能证明成品'
+        return 'conflict', '原料或加工过程不能证明成品'
     square = term.endswith(labels.CATEGORIES['方形切片']) or re.search('方形|方片', title)
-    if (square or term.endswith('片')) and not SLICE_EVIDENCE.search(seen):
-        return '缺少成品形态依据，请补' + supplement(term)
+    if (square or term.endswith('片')) and not (SLICE_EVIDENCE.search(seen) or visual_label.endswith(('脆片', '干片', '切片'))):
+        return 'identity', '缺少成品形态依据，请补' + supplement(term)
     if labels.COLOURS.search(term):
         if re.search('单一谷物|单色米|只有一种|仅一种|单一品种',observed):
-            return '单一原料不能证明混合商品'
+            return 'conflict', '单一原料不能证明混合商品'
         if not BLEND_EVIDENCE.search(seen):
-            return '缺少混合成品形态依据，请补' + supplement(term)
+            return 'identity', '缺少混合成品形态依据，请补' + supplement(term)
     if square and re.search('圆面包|圆形|汉堡|面包卷|餐包|球形|圆片', observed):
-        return '成品外形与所选规格冲突'
-    return ''
+        return 'conflict', '成品外形与所选规格冲突'
+    return '', ''
 
 
 def upload_problem(items, title):
@@ -213,7 +273,7 @@ def upload_problem(items, title):
     return ''
 
 
-def compare(item, word, target):
+def compare(item, word, target, *, visual_label=''):
     title, term, wanted = target
     if not word:
         return WAIT,'主商品待确认',False
@@ -226,13 +286,13 @@ def compare(item, word, target):
         return BLOCK,'规格相反',False
     if '夹心' in (actual,wanted) and actual != wanted:
         return BLOCK,'夹心与单品不符',False
-    if same_subject(word,term):
+    if same_subject(word,term) or (visual_label == term and short_subject(word, target)):
         word = term
     if term and word != term and (term.endswith(word) or family(word)==family(term)):
         # A less specific label may be listed for review but cannot prove a variant.
         if actual == wanted == '调味料' or wanted=='带壳' and actual=='未明确':
             return HIGH,word+' · 需核对口味、包装和形态',False
-    if problem := variant_problem(item, target):
+    if problem := variant_problem(item, target, visual_label=visual_label):
         return BLOCK,problem,False
     if word != term:
         if needs_detail(term) and term in ''.join(str(x) for x in item.get('canonical_evidence') or []):

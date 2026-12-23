@@ -135,6 +135,23 @@ class SubjectEvidence(unittest.TestCase):
                 self.assertTrue(editorial.source_profile(
                     dict(speech=[], screens=[]), '台灯', canonical_product='台灯', item=self.item)['reason'])
 
+    def test_variant_support_unknown_and_contradiction(self):
+        query = sku.product_query.parse("紫色豆粒")
+        for evidence, state in [("紫豆粒", "supported"), ("豆粒", "unknown"),
+                                ("黑色豆粒", "conflict"), ("黑豆粒紫豆粒", "conflict")]:
+            self.assertEqual(query.variant_state("豆粒", evidence), state)
+        query = sku.product_query.parse("香草味饼干")
+        self.assertEqual(query.variant_state("饼干", "原味饼干"), "conflict")
+        self.assertEqual(query.variant_state("饼干", "饼干"), "unknown")
+
+    def test_proven_short_name_still_respects_shell_and_form(self):
+        target = sku.profile("核桃仁")
+        self.assertTrue(sku.short_subject("核桃", target))
+        self.assertTrue(sku.variant_problem({"product_form": "带壳"}, target,
+                                            visual_label="核桃仁"))
+        self.assertFalse(sku.short_subject("核桃", sku.profile("核桃糕")))
+        self.assertFalse(sku.short_subject("黄豆", sku.profile("黑豆")))
+
     def test_synonym_is_only_used_for_matching(self):
         for source, canonical in [('松花蛋','皮蛋'), ('龙眼','桂圆')]:
             row = dict(canonical_product=source)

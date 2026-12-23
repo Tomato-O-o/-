@@ -177,11 +177,11 @@ def related_name(query, raw, target, scores):
     # Semantic and photographic leads are diagnostic, never proof of a SKU by themselves.
     visual = sku_match.match_name(raw.get("_visualProduct") or "")
     return (sku_match.same_subject(visual, term) or
-            query.leads(word, term) or
+            query.leads(word, term) or sku_match.short_subject(word, target) or
             bool(scores and scores[0] >= .84 and scores[1] >= .72))
 
 
-def scan(item, rows, held):
+def scan(item, rows, held, *, decisions=None):
     with b.connect(b.CATALOG) as db:
         shops = material_match.shops(db)
         if len(shops) != 1:
@@ -214,10 +214,14 @@ def scan(item, rows, held):
                         failures[key] = "restricted"
                 elif image is not None and (not scores or scores[0] < .50 or scores[1] < .45):
                     failures[key] = "photo"
-                elif not scene_mix.matches(raw, target, False, scores=scores):
-                    failures[key] = "identity"
                 else:
-                    accepted[key] = scores or (None, None)
+                    decision = scene_mix.subject_decision(raw, target, scores=scores)
+                    if decisions is not None:
+                        decisions[key] = decision
+                    if decision.role == "primary":
+                        accepted[key] = scores or (None, None)
+                    else:
+                        failures[key] = decision.role
     return product, accepted, related, targets, failures
 
 
@@ -232,23 +236,29 @@ def shared_target(title, keys, targets):
     return next(iter(resolved), sku_match.profile(title))
 
 
-def needs_review(row, target, scores):
-    """A bare category must not start an unattended edit for a qualified listing."""
-    if scores and scores[0] is not None and sku_match.exact_reference(scores):
-        return False
+def needs_review(row, target, scores, *, visual_label=""):
+    """Only a verified subject can benefit from ignoring a non-visual prefix."""
     title, term, _ = target
     query = product_query.parse(title)
     raw = row.get("_beforeBinding", row)
-    evidence = " ".join(str(x) for x in (raw.get("canonical_evidence") or []))
-    observed = sku_match.known(raw) + " " + evidence
-    if ("即食" in title and "即食" not in observed
-            and any(word in evidence for word in ("泡发", "入汤", "下锅煮"))):
+    if sku_match.role_problem(raw, target):
         return True
-    if (scores and scores[0] is not None) or not query.head:
+    if not (visual_label or sku_match.visual_identity(raw) or scores and scores[0] is not None):
+        return True
+    if scores and scores[0] is not None and sku_match.exact_reference(scores):
         return False
+    if not query.head:
+        return False
+    if (scores and scores[0] is not None and sku_match.known(raw) == term
+            and query.presentation_prefix(term)):
+        return False
+    # Text can corroborate an already verified object, never supply its missing form.
+    observed = " ".join((sku_match.known(raw), visual_label))
+    if raw.get("canonical_source") == sku_match.labels.ASTRA:
+        observed += " " + " ".join(x for x in raw.get("canonical_evidence") or [] if isinstance(x, str))
     if term not in query.head:
         return query.head not in observed
-    prefix = query.head.partition(term)[0]
+    prefix = query.modifier(term)
     return bool(prefix and prefix + term not in observed)
 
 
@@ -289,6 +299,10 @@ def gap_reason(target, failures):
         return "HISTORY", "相关原片均有暂缓、旧登记待重审或历史不符记录，请在素材商品复核中查看"
     reasons = {
         "identity": "具体商品、形态或多帧证据不足",
+        "formal_only": "缺少有效正式组或独立试剪证据",
+        "conflict": "原片主品、形态或限定与选品冲突",
+        "context": "仅有制作或搭配关系，不能作主片",
+        "detail": "缺少指定外观或加工状态的独立实拍",
         "photo": "主图与独立实拍画面未通过核对",
         "usage": "没有可核实的使用授权",
         "index": "识别尚未就绪",
@@ -311,34 +325,40 @@ def picker(shop, product):
     service.scope(shop)
     rows = library.catalog()
     _, held = material_match.edit_links(rows)
-    saved, accepted, related, targets, failures = scan(product.id, rows, held)
+    decisions = {}
+    saved, accepted, related, targets, failures = scan(product.id, rows, held, decisions=decisions)
     if saved["name"] != product.name or (
         product.imageUrl and saved.get("imageUrl") != product.imageUrl
     ):
         raise ValueError("商品信息已变化")
     base = sku_match.profile(product.name)
-    formal = [r for r in related if targets[r["id"]] == base and failures.get(r["id"]) != "history"]
+    # Prior delivery eligibility cannot override a veto or inherit a short-name trial.
+    formal = [r for r in related if (r["id"] in accepted or failures.get(r["id"]) == "formal_only")
+              and targets[r["id"]] == base
+              and not sku_match.short_subject(sku_match.known(r.get("_beforeBinding", r)), base)]
     eligible = material_match.delivery_groups(formal, product.id, shop, product.name) if formal else {}
     code, message = ("", "") if eligible or accepted else gap_reason(base, failures)
     result = []
     for r in related:
         k = r["id"]
         target = targets[k]
-        if k not in accepted and k not in eligible:
+        if k not in accepted and not (k in eligible and failures.get(k) == "formal_only"):
             continue
         score, second = accepted.get(k, (None, None))
         # Require both speech and on-screen text for automatic multi-source edits.
         priority, corroborated = trial_priority(r, target)
-        review = needs_review(r, target, accepted.get(k))
-        alias = sku_match.known(r.get("_beforeBinding", r)) != target[1]
+        proof = decisions[k].visual_label
+        review = k not in accepted or needs_review(r, target, accepted[k], visual_label=proof)
+        alias = sku_match.known(r.get("_beforeBinding", r)) != target[1] and not proof
+        trial = not review and not alias and priority >= 0 and (score is not None or corroborated or bool(proof))
         match = {
-            "tier": sku_match.HIGH,
+            "tier": sku_match.HIGH if trial or k in eligible else sku_match.WAIT,
             "itemId": product.id,
             "canonical_product": target[1],
             "product_form": target[2],
             "visualScore": score,
             "secondFrame": second,
-            "strong": not review and not alias and priority >= 0 and (score is not None or corroborated),
+            "strong": trial,
         }
         result.append(
             {
@@ -355,25 +375,34 @@ def picker(shop, product):
                 "stamp": material_match.facts(r.get("_beforeBinding", r))["stamp"],
                 "sourceFit": {
                     "rank": priority + (score or 0),
-                    "trial": not review and priority >= 0,
+                    "trial": trial,
+                    "visualLabel": proof,
+                    "role": "主片" if trial else "待核",
                     "corroborated": corroborated,
                     "reason": target[1]
                     + " · "
                     + (
                         "主品限定信息待核对"
-                        if review
+                        if review or alias
                         else "口播或字幕待核对"
                         if priority < 0
                         else "多帧相符"
-                        if score
+                        if score or proof
                         else "品名已核对，缺主图"
                         if corroborated
-                        else "按品类试剪"
+                        else "缺少交叉佐证，待核对"
                     ),
                 },
             }
         )
     result.sort(key=lambda r: r["sourceFit"]["rank"], reverse=True)
+    counts, detail_counts = {}, {}
+    for key, kind in failures.items():
+        if key in eligible and kind == "formal_only":
+            continue
+        detail_counts[kind] = detail_counts.get(kind, 0) + 1
+        bucket = "identity" if kind in {"conflict", "context", "detail", "formal_only"} else kind
+        counts[bucket] = counts.get(bucket, 0) + 1
     return {
         "shop": shop,
         "products": {product.id: saved},
@@ -382,6 +411,7 @@ def picker(shop, product):
         "sourceTerm": result[0]["selectedMatch"]["canonical_product"] if result else base[1],
         "sourceGap": message,
         "sourceGapCode": code,
-        "sourceGapCounts": {kind: list(failures.values()).count(kind) for kind in sorted(set(failures.values()))},
+        "sourceGapCounts": counts,
+        "sourceEvidence": detail_counts,
         "sourceSummary": "按本次商品核对，不改变原片归属",
     }

@@ -147,6 +147,16 @@ class ReuseTest(unittest.TestCase):
             self.assertFalse(rp.picker("shop", product)["rows"])
             self.assertEqual(db.total_changes, 1)
 
+    def test_formal_only_does_not_inherit_trial_and_requires_current_checks(self):
+        product = rp.material_match.review.Item(id=ITEM, name="苹果干")
+        target = sku_match.profile(product.name)
+        self.raw.update(canonical_source="双视觉模型")
+        decision = rp.scene_mix.subject_decision(self.raw, target)
+        self.assertEqual(decision.role, "formal_only")
+        self.assertFalse(rp.scene_mix.matches(self.raw, target, False))
+        self.raw.update(product_form="鲜果")
+        self.assertEqual(rp.scene_mix.subject_decision(self.raw, target).role, "conflict")
+
     def test_scope_and_intake(self):
         with (
             patch.object(rp.b, "read", return_value={"shop": "shop"}),

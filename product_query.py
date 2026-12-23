@@ -8,12 +8,14 @@ import source_identity as identity
 
 
 # Location and sales copy are not evidence about the shape of the item.
-PREFIX = re.compile(
-    r'^(?:【[^】]{1,16}】|[！!，,、·]|正宗|官方正品|老式|手工|特产|特级|新货|农家|无糖|低脂|纯手工|'
+REGION = re.compile(
     r'华北|华东|东北|西南|西北|华南|华中|北京|天津|上海|重庆|河北|河南|山东|山西|'
     r'江苏|浙江|安徽|江西|福建|广东|广西|云南|贵州|四川|陕西|青海|宁夏|新疆|西藏|'
     r'辽宁|吉林|黑龙江|内蒙古|湖北|湖南|海南|甘肃|台湾|香港|澳门|'
-    r'广州|深圳|成都|杭州|南京|武汉|青岛|西安|长沙|厦门|苏州|郑州|济南|潮汕)+')
+    r'广州|深圳|成都|杭州|南京|武汉|青岛|西安|长沙|厦门|苏州|郑州|济南|潮汕')
+PREFIX = re.compile(
+    r'^(?:【[^】]{1,16}】|[！!，,、·]|正宗|官方正品|老式|手工|特产|特级|新货|农家|无糖|低脂|纯手工|' +
+    REGION.pattern + r')+')
 BOUNDARY = re.compile(
     r'官方|旗舰|正品|正宗|手工|特产|农家|新货|新款|净含量|新鲜上市|开袋|即食|熟食|'
     r'零添加|无添加|低脂|无糖|纯天然|独立包装|[，,、/！!（(【\d]')
@@ -31,6 +33,17 @@ QUALIFIERS = re.compile(r'特辣|微辣|不辣|原味|切片|整颗|带壳|去�
                         r'独立包装|袋装|瓶装|罐装|散装|\d+(?:\.\d+)?(?:克|毫升|g|kg)')
 
 
+# Only remove claims which cannot change the visible subject of a local preview.
+CLAIM = re.compile(r'^(?:有机|认证|特级|一级|优质|精选|天然|非转基因|地理标志|原产地|产地直发)+')
+SHAPE = re.compile(r'月牙|半月形|波浪形|螺旋形|宽条|宽片|细丝|整颗|环片|脆片|干片')
+PROCESS = re.compile(r'烘焙|烤制|烘烤|烤|油炸|冻干|晒干|烟熏|糖炒|盐焗|蒸晒|压缩')
+COLOUR = re.compile(r'[黑白紫红绿黄蓝]色?')
+READY = re.compile(r'开袋即食|开盖即食|即食|沙拉|沙律')
+AUXILIARY = re.compile(r'(?:凝固|膨松|发酵|增稠|着色)剂|预拌粉|发酵粉|制作用料|专用粉')
+ROLES = (('外形', SHAPE), ('工艺', PROCESS), ('用途', READY), ('配套', ACCESSORY),
+         ('辅料', AUXILIARY), ('修饰', CLAIM))
+
+
 @dataclass(frozen=True)
 class Query:
     title: str
@@ -41,6 +54,54 @@ class Query:
     uses: tuple
     legacy: str
     leading: str
+
+    @property
+    def spans(self):
+        """Offsets refer to the normalized title, including retained usage phrases."""
+        return tuple((role, m.start(), m.end(), m[0])
+                     for role, pattern in ROLES for m in pattern.finditer(self.title))
+
+    def phrase(self, term):
+        # A use or gift following the main phrase does not describe its physical form.
+        main = ACCESSORY.split(CONTEXT.split(self.title, 1)[0], 1)[0]
+        if term and term in self.head and term in main:
+            return self.head
+        return main if term and term in main else term
+
+    def modifier(self, term):
+        if not term or term not in self.head:
+            return self.head
+        prefix = CLAIM.sub('', self.head.partition(term)[0])
+        if prefix.startswith('老') and REGION.fullmatch(prefix[1:]):
+            return ''
+        return prefix
+
+    def presentation_prefix(self, term):
+        """Shop copy is relevant only after the subject itself has been verified."""
+        if not term:
+            return False
+        if term not in self.head:
+            return bool(re.search(r'[！!]' + re.escape(term), self.title)
+                        and not labels.NAMES.search(self.head))
+        prefix = self.modifier(term)
+        return bool(REGION.search(prefix) and not labels.NAMES.search(prefix)
+                    and not re.search(r'味|色|混合|鲜|熟|生|[壳皮]|干制', prefix)
+                    and not SHAPE.search(prefix) and not PROCESS.search(prefix))
+
+    def auxiliary_for(self, term):
+        if not term or term not in self.title:
+            return False
+        before, _, after = self.head.partition(term)
+        if (AUXILIARY.match(after) or AUXILIARY.search(before)
+                or re.search(re.escape(term) + r'专用(?:粉|剂|料|模具)', self.title)):
+            return True
+        # Do not turn the last character of a marketing claim into a product.
+        if FINISH.fullmatch(after):
+            return True
+        # Reversed compound plus an explicit use marker, e.g. XY … Y专用 … YX.
+        return bool(2 <= len(before) <= 5 and self.head.endswith(term)
+                    and term + before in self.title[len(self.head):]
+                    and re.search(r'专用|制作|家用', self.title))
 
     def primary(self):
         return self.leading or self.legacy
@@ -55,20 +116,35 @@ class Query:
                 (word.endswith('条') and word[:-1] == term[-1:]) or
                 (word in self.head and word in term))
 
-    def missing_variant(self, term, observed):
-        """A category name alone cannot establish an explicit variant."""
+    def colour(self, term):
+        prefix = self.modifier(term) if term and term in self.head else ''
+        modifier = re.sub(r'^(?:炒熟|烘焙|新鲜|纯|熟|生)+', '', prefix)
+        return COLOUR.fullmatch(modifier)
+
+    def variant_state(self, term, observed):
+        """Distinguish an unobserved variant from a contradictory one."""
         if not term or term not in self.head:
-            return False
-        prefix = self.head.split(term, 1)[0]
-        # A character in a brand or location is not necessarily a colour.
-        modifier = re.sub(r'^(?:有机|炒熟|烘焙|新鲜|纯|熟|生|精选|天然)+', '', prefix)
-        colour = re.fullmatch(r'[黑白紫红绿黄蓝](?:色)?', modifier)
-        if colour and colour[0][0] + term not in observed.replace('色', ''):
-            return True
+            return 'unspecified'
+        prefix = self.modifier(term)
+        colour = self.colour(term)
         flavour = re.search(r'([一-鿿]{1,2}味)(?:的)?[^味]{0,2}$', prefix)
-        if flavour and flavour[1] not in observed:
-            return True
-        return False
+        if colour:
+            values = set(re.findall(r'([黑白紫红绿黄蓝])色?' + re.escape(term), observed))
+            wanted = colour[0][0]
+        elif flavour:
+            wanted = flavour[1]
+            values = set(re.findall(r'原味|[一-鿿]{1,2}味(?=的?[^味]{0,2}' +
+                                    re.escape(term) + r'|$)', observed))
+            if wanted in observed:
+                values.add(wanted)
+        else:
+            return 'unspecified'
+        if values - {wanted}:
+            return 'conflict'
+        return 'supported' if wanted in values else 'unknown'
+
+    def missing_variant(self, term, observed):
+        return self.variant_state(term, observed) in ('unknown', 'conflict')
 
     def describes(self, word):
         """A longer compound in the main phrase can disambiguate a shorter label."""
