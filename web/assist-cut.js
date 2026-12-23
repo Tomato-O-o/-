@@ -47,7 +47,12 @@ const assistCut = (() => {
     const available = rows.filter(row => eligible(row, itemId) && row.selectedMatch?.strong &&
       row.sourceFit?.trial === true);
     const confirmed = available.filter(row => row.sourceFit.corroborated);
-    return confirmed.length ? confirmed.slice(0, 4) : available.slice(0, 1);
+    if (!confirmed.length) {
+      return available.slice(0, 1);
+    }
+    const first = confirmed[0].selectedMatch;
+    return confirmed.filter(row => row.selectedMatch.canonical_product === first.canonical_product &&
+      row.selectedMatch.product_form === first.product_form).slice(0, 4);
   }
 
   async function request(path, body, trace) {
@@ -430,7 +435,7 @@ async function cutForProduct(result, current, show, ready, savedTask, browseOnly
           selection = { ...selection, rows: assistCut.trialSources(data.rows, result.itemId) };
         }
         if (!selection.rows.length) {
-          const reason = data.reusable && data.sourceGap ? data.sourceGap + '。' : proof.reason;
+          const reason = data.reusable && data.sourceGapCode ? data.sourceGap + '。' : proof.reason;
           report(reason + (!data.reusable && data.sourceGap ? '请补充' + data.sourceGap + '。' : '') +
             (choices.childElementCount ? '可核对下方候选原片。' : ''), true);
           return;
@@ -521,6 +526,13 @@ async function cutForProduct(result, current, show, ready, savedTask, browseOnly
     if (browseOnly) {
       el('chooseSources').open = true;
       find();
+      return;
+    }
+    if (!savedTask && data.reusable && data.sourceGapCode && !data.rows.length) {
+      el('matchCount').textContent = '0 条候选原片';
+      el('chooseSources').open = true;
+      hint.textContent = '已核对当前素材库，未找到可直接使用的原片。';
+      report(data.sourceGap + '。', true);
       return;
     }
     if (savedTask) {

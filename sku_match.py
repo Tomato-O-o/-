@@ -3,6 +3,7 @@ from functools import lru_cache
 import re
 
 import product_labels as labels
+import product_query
 import source_identity as identity
 import sku_images as images
 
@@ -34,6 +35,8 @@ def supplement(term):
 
 
 def form(text):
+    if product_query.SHELLED.search(text) and not product_query.IN_SHELL.search(text):
+        return '去壳'
     value = labels.form_of(text)
     if value == '未明确' and any(noun in text for noun in labels.CATEGORIES['主食面条']):
         return '主食面条'
@@ -48,12 +51,38 @@ def match_name(text):
 
 @lru_cache(maxsize=2048)
 def profile(title):
-    text = labels.normalize_name(title)
-    term = match_name(labels.specific_name(text) or identity.product_term(text))
-    physical = form(text)
+    query = product_query.parse(title)
+    text = query.title
+    term = match_name(query.primary())
+    main = text
+    if query.uses:
+        main = product_query.CONTEXT.split(text, 1)[0]
+    if query.accessories and term and term in query.head and not product_query.ACCESSORY.search(term):
+        main = product_query.ACCESSORY.split(main, 1)[0]
+    physical = form(term if query.leading else main)
+    if query.leading and term.endswith('面'):
+        physical = '主食面条'
     if physical == '未明确':
         physical = form(term)
     return text, term, physical
+
+
+def interpretation(query, raw, scores):
+    """Choose a title interpretation after scoring. A photo cannot waive a conflict."""
+    target = profile(query.title)
+    word = known(raw)
+    term = target[1]
+    if not word or same_subject(word, term) or not query.describes(word):
+        return target
+    # A verified longer listing name must occur as a unit, not in the usage tail.
+    specific = (len(word) > len(term) and
+                (query.head == word or (term and (word.endswith(term) or word.startswith(term)))))
+    if (specific and not needs_detail(term) and not labels.COLOURS.search(query.title)
+            and (visual_identity(raw) or exact_reference(scores))
+            and not form_conflict(raw, target[2])):
+        shape = form(word)
+        return query.title, word, shape if shape != '未明确' else target[2]
+    return target
 
 
 def family(text):
@@ -114,6 +143,23 @@ def variant_problem(item, target):
     name = known(raw)
     seen = ' '.join(x for x in raw.get('canonical_evidence') or [] if isinstance(x,str))
     observed = labels.normalize_name(name + ' ' + seen)
+    query = product_query.parse(title)
+    if query.missing_variant(term, observed):
+        return '原片未能证实商品指定的颜色或口味'
+    if (wanted == '去壳' and term and term + '仁' in query.head
+            and not (raw.get('product_form') == '去壳' or term + '仁' in observed
+                     or product_query.SHELLED.search(observed))):
+        return '原片未能证实净仁形态'
+    # Peeling in the footage is evidence of the incoming form, not the delivered form.
+    shell = product_query.IN_SHELL.search(observed) or re.search(
+        r'(?<!已)(?<!未)剥壳(?:过程|特写|试吃|后)', observed)
+    if wanted == '去壳' and product_query.SHELLED.search(title) and raw.get('product_form') != '去壳' and not (
+            product_query.SHELLED.search(observed) or re.search(r'果仁|已剥好', observed)):
+        return '原片缺少去壳形态依据'
+    if wanted == '去壳' and shell and not product_query.SHELLED.search(observed):
+        return '原片带壳，与商品的去壳要求冲突'
+    if wanted == '带壳' and product_query.SHELLED.search(observed) and not shell:
+        return '原片已去壳，与商品的带壳要求冲突'
     for pattern in VARIANT_CUES:
         requested = set(re.findall(pattern, title))
         actual = set(re.findall(pattern, observed))

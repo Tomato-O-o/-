@@ -25,6 +25,16 @@ test('fallback selects corroborated originals, excluding weak, unrelated or held
   assert.deepEqual(trialSources(pair, '123456789'), []);
 });
 
+test('automatic trial keeps one resolved product and form', () => {
+  const source = (key, name, form) => ({
+    ...base, id: key.repeat(64), sourceFit: { trial: true, corroborated: true },
+    selectedMatch: { itemId, strong: true, tier: '高优候选', canonical_product: name, product_form: form },
+  });
+  const pair = [source('a', '坚果', '带壳'), source('b', '坚果', '带壳')];
+  const rows = [pair[0], source('c', '坚果', '去壳'), source('d', '果仁', '去壳'), pair[1]];
+  assert.deepEqual(trialSources(rows, itemId), pair);
+});
+
 test('a perfect reference score cannot bypass a review, wrong item or missing view', () => {
   const row = { ...base, sourceFit: { trial: true, corroborated: true } };
   const match = { tier: '高优候选', itemId, strong: false, visualScore: 1, secondFrame: 0.94 };

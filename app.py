@@ -1204,7 +1204,18 @@ def check_assist_sources(slots,item_id,brief):
     if not product:
         raise ValueError('无法核实当前店铺和商品，请重新选品')
     import sku_match
-    _,name,form=sku_match.profile(product['name'])
+    linked,held=material_match.edit_links(items)
+    if brief.preview_only:
+        import related_preview
+        saved, usable, _, targets, _ = related_preview.scan(item_id, items, held)
+        if saved['name'] != product['name']:
+            raise ValueError('商品资料已变化，请重新选品')
+        if any(slot not in usable for slot in slots):
+            raise ValueError('原片缺少相符的主体、规格或授权证据')
+        target = related_preview.shared_target(product['name'], slots, targets)
+    else:
+        target = sku_match.profile(product['name'])
+    _,name,form=target
     if ((brief.canonical_product and brief.canonical_product!=name) or
             (brief.product_form and brief.product_form!=form)):
         raise ValueError('商品品名或形态已变化，请重新选品')
@@ -1219,21 +1230,15 @@ def check_assist_sources(slots,item_id,brief):
     for item in items:
         if len(sku_match.images.usable_views(item)) < 2:
             raise ValueError('缺少两幅独立的商品画面，请补充实拍')
-        if problem := sku_match.variant_problem(item,sku_match.profile(product['name'])):
+        if problem := sku_match.variant_problem(item,target):
             raise ValueError(problem)
         if matcher:
             row = dict(state='待复核', usage=library.usage(item))
             _, checked = matcher.classify(item, row, item_id)
             if checked['tier'] not in (sku_match.HIGH, sku_match.AUTO):
                 raise ValueError(checked['reason'])
-    linked,held=material_match.edit_links(items)
     verified = {}
-    if brief.preview_only:
-        import related_preview
-        _, usable = related_preview.assess(item_id, items, held)
-        if any(slot not in usable for slot in slots):
-            raise ValueError('原片缺少相符的主体、规格或授权证据')
-    else:
+    if not brief.preview_only:
         verified = material_match.delivery_groups(items, item_id, shops[0], product['name'])
     if len(brief.names)!=len(items):
         raise ValueError('原片数量已变化，请重新选品')

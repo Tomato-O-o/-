@@ -9,6 +9,7 @@ import re
 import library
 import local_proof
 import material_match
+import product_query
 import scene_mix
 import sku_images
 import sku_match
@@ -154,7 +155,33 @@ def lookup(item):
     return None
 
 
-def assess(item, rows, held):
+def scored_target(row, query, image, views):
+    """Score independent pictures even if the catalog name differs from the title."""
+    raw = row.get("_beforeBinding", row)
+    scores = None
+    if image is not None:
+        positions = sku_images.usable_views(raw)
+        if len(positions) >= 2:
+            scores = sku_images.independent_scores(sku_images.frames(raw, views), image, positions)
+    return sku_match.interpretation(query, raw, scores), scores
+
+
+def related_name(query, raw, target, scores):
+    word = sku_match.known(raw)
+    term = target[1]
+    if not term or term in sku_match.UNKNOWN:
+        return False
+    if (sku_match.same_subject(word, term) or sku_match.coarse_match(word, term)
+            or sku_match.exact_reference(scores)):
+        return True
+    # Semantic and photographic leads are diagnostic, never proof of a SKU by themselves.
+    visual = sku_match.match_name(raw.get("_visualProduct") or "")
+    return (sku_match.same_subject(visual, term) or
+            query.leads(word, term) or
+            bool(scores and scores[0] >= .84 and scores[1] >= .72))
+
+
+def scan(item, rows, held):
     with b.connect(b.CATALOG) as db:
         shops = material_match.shops(db)
         if len(shops) != 1:
@@ -163,16 +190,66 @@ def assess(item, rows, held):
         product = b.products(db, shop).get(item)
         if not product or product.get("conflictingTitles"):
             raise ValueError("商品资料已变化")
-        target = sku_match.profile(product["name"])
+        query = product_query.parse(product["name"])
         image = photo(shop, product)
         views = sku_images.views() if image is not None else {}
-        accepted = {}
-        for row in rows:
-            key = row["id"]
-            scores = compatible(row, held, target, image, views)
-            if scores and not blocked(db, shop, key, item):
-                accepted[key] = scores
-    return product, accepted
+        accepted, related, targets, failures = {}, [], {}, {}
+        if not scene_mix.UNSAFE_TITLE.search(query.title):
+            for row in rows:
+                key = row["id"]
+                raw = row.get("_beforeBinding", row)
+                target, scores = scored_target(row, query, image, views)
+                if not related_name(query, raw, target, scores):
+                    continue
+                related.append(row)
+                targets[key] = target
+                if key in held or blocked(db, shop, key, item):
+                    failures[key] = "history"
+                elif not scene_mix.free_segment(row, held):
+                    if row.get("indexState") != "ready":
+                        failures[key] = "index"
+                    elif not library.licensed(raw):
+                        failures[key] = "usage"
+                    else:
+                        failures[key] = "restricted"
+                elif image is not None and (not scores or scores[0] < .50 or scores[1] < .45):
+                    failures[key] = "photo"
+                elif not scene_mix.matches(raw, target, False, scores=scores):
+                    failures[key] = "identity"
+                else:
+                    accepted[key] = scores or (None, None)
+    return product, accepted, related, targets, failures
+
+
+def assess(item, rows, held):
+    return scan(item, rows, held)[:2]
+
+
+def shared_target(title, keys, targets):
+    resolved = {targets[key] for key in keys if key in targets}
+    if len(resolved) > 1:
+        raise ValueError("所选原片指向不同的商品或形态，请分开核对")
+    return next(iter(resolved), sku_match.profile(title))
+
+
+def needs_review(row, target, scores):
+    """A bare category must not start an unattended edit for a qualified listing."""
+    if scores and scores[0] is not None and sku_match.exact_reference(scores):
+        return False
+    title, term, _ = target
+    query = product_query.parse(title)
+    raw = row.get("_beforeBinding", row)
+    evidence = " ".join(str(x) for x in (raw.get("canonical_evidence") or []))
+    observed = sku_match.known(raw) + " " + evidence
+    if ("即食" in title and "即食" not in observed
+            and any(word in evidence for word in ("泡发", "入汤", "下锅煮"))):
+        return True
+    if (scores and scores[0] is not None) or not query.head:
+        return False
+    if term not in query.head:
+        return query.head not in observed
+    prefix = query.head.partition(term)[0]
+    return bool(prefix and prefix + term not in observed)
 
 
 def trial_priority(row, target):
@@ -200,48 +277,59 @@ def trial_priority(row, target):
     return priority, profile["heard"] and profile["seen"]
 
 
+def gap_reason(target, failures):
+    if scene_mix.UNSAFE_TITLE.search(target[0]):
+        return "RESTRICTED", "商品涉及特殊适用人群或用途，自动试剪已暂停，请先核对商品资料"
+    if not target[1] or target[1] in sku_match.UNKNOWN:
+        return "UNKNOWN", "无法确定主商品，请核对完整品名、用途和配件后重选"
+    if not failures:
+        return "NO_MATCH", "未检索到与「" + target[1] + "」相符的原片，请核对品名和素材识别进度"
+    kinds = set(failures.values())
+    if kinds == {"history"}:
+        return "HISTORY", "相关原片均有暂缓、旧登记待重审或历史不符记录，请在素材商品复核中查看"
+    reasons = {
+        "identity": "具体商品、形态或多帧证据不足",
+        "photo": "主图与独立实拍画面未通过核对",
+        "usage": "没有可核实的使用授权",
+        "index": "识别尚未就绪",
+        "restricted": "原片限制复用或登记有冲突",
+        "history": "历史复核拦截",
+    }
+    detail = "、".join(text for kind, text in reasons.items() if kind in kinds)
+    return "EVIDENCE", detail + "，请在素材库核对相关原片"
+
+
 def source_gap(rows, held, target, accepted):
     if accepted:
         return ""
-    if scene_mix.UNSAFE_TITLE.search(target[0]):
-        return "商品涉及特殊适用人群或用途，自动试剪已暂停，请先核对商品资料"
-    if rows:
-        eligible = [r for r in rows if scene_mix.free_segment(r, held)]
-        if not eligible:
-            return "相关原片处于暂缓、限制使用或未授权状态，请在素材库核对"
-        if not any(scene_mix.matches(r, target, False) for r in eligible):
-            return "相关原片缺少能确认具体商品和形态的证据，请补充包装或主体特写"
-        return "相关原片未通过主图、规格或历史复核检查，请核对素材"
-    need = sku_match.supplement(target[1])
-    return "请补充" + need if need else ""
+    return gap_reason(target, {r["id"]: "history" if r["id"] in held else "identity"
+                               for r in rows})[1]
 
 
 def picker(shop, product):
-    # This picker has no write path to material_match, material_audit or source tags.
+    # Every live catalog row can contribute visual evidence, independent of filename.
     service.scope(shop)
-    target = sku_match.profile(product.name)
-    rows = [
-        r
-        for r in library.catalog()
-        if (word := sku_match.known(r.get("_beforeBinding", r))) and (
-            sku_match.same_subject(word, target[1]) or sku_match.coarse_match(word, target[1])
-        )
-    ]
+    rows = library.catalog()
     _, held = material_match.edit_links(rows)
-    saved, accepted = assess(product.id, rows, held)
+    saved, accepted, related, targets, failures = scan(product.id, rows, held)
     if saved["name"] != product.name or (
         product.imageUrl and saved.get("imageUrl") != product.imageUrl
     ):
         raise ValueError("商品信息已变化")
-    eligible = material_match.delivery_groups(rows, product.id, shop, product.name)
+    base = sku_match.profile(product.name)
+    formal = [r for r in related if targets[r["id"]] == base and failures.get(r["id"]) != "history"]
+    eligible = material_match.delivery_groups(formal, product.id, shop, product.name) if formal else {}
+    code, message = ("", "") if eligible or accepted else gap_reason(base, failures)
     result = []
-    for r in rows:
+    for r in related:
         k = r["id"]
+        target = targets[k]
         if k not in accepted and k not in eligible:
             continue
         score, second = accepted.get(k, (None, None))
         # Require both speech and on-screen text for automatic multi-source edits.
         priority, corroborated = trial_priority(r, target)
+        review = needs_review(r, target, accepted.get(k))
         alias = sku_match.known(r.get("_beforeBinding", r)) != target[1]
         match = {
             "tier": sku_match.HIGH,
@@ -250,7 +338,7 @@ def picker(shop, product):
             "product_form": target[2],
             "visualScore": score,
             "secondFrame": second,
-            "strong": not alias and priority >= 0 and (score is not None or corroborated),
+            "strong": not review and not alias and priority >= 0 and (score is not None or corroborated),
         }
         result.append(
             {
@@ -267,12 +355,14 @@ def picker(shop, product):
                 "stamp": material_match.facts(r.get("_beforeBinding", r))["stamp"],
                 "sourceFit": {
                     "rank": priority + (score or 0),
-                    "trial": priority >= 0,
+                    "trial": not review and priority >= 0,
                     "corroborated": corroborated,
                     "reason": target[1]
                     + " · "
                     + (
-                        "口播或字幕待核对"
+                        "主品限定信息待核对"
+                        if review
+                        else "口播或字幕待核对"
                         if priority < 0
                         else "多帧相符"
                         if score
@@ -289,7 +379,9 @@ def picker(shop, product):
         "products": {product.id: saved},
         "rows": result,
         "reusable": True,
-        "sourceTerm": target[1],
-        "sourceGap": source_gap(rows, held, target, accepted),
+        "sourceTerm": result[0]["selectedMatch"]["canonical_product"] if result else base[1],
+        "sourceGap": message,
+        "sourceGapCode": code,
+        "sourceGapCounts": {kind: list(failures.values()).count(kind) for kind in sorted(set(failures.values()))},
         "sourceSummary": "按本次商品核对，不改变原片归属",
     }

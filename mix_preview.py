@@ -57,29 +57,24 @@ def clean(s, chosen):
 
 
 def choose(item, selected, target):
-    term = target[1]
-    if (
-        not term
-        or len(term) < 2
-        or term in sku_match.UNKNOWN
-        or mix.UNSAFE_TITLE.search(target[0])
-    ):
-        return [], "无法确定商品主体或适用场景。"
+    if mix.UNSAFE_TITLE.search(target[0]):
+        return [], related_preview.gap_reason(target, {})[1] + "。"
     idx = mix.index()
+    rows, _, held = inventory(selected or idx)
+    saved, usable, _, targets, failures = related_preview.scan(item, list(rows.values()), held)
+    if saved["name"] != target[0] and sku_match.profile(saved["name"]) != target:
+        raise ValueError("商品资料已变化")
+    if not usable:
+        return [], related_preview.gap_reason(target, failures)[1] + "。"
     candidates = {
-        key: [s for s in idx.get(key, []) if mix.subject(s["e"], term)]
-        for key in selected or idx
+        key: [s for s in idx.get(key, []) if mix.subject(s["e"], targets[key][1])]
+        for key in usable
+        if selected or not related_preview.needs_review(rows[key], targets[key], usable[key])
     }
-    keys = [k for k, v in candidates.items() if len(v) >= (1 if selected else 2)]
-    rows, _, held = inventory(selected or keys)
-    _, usable = related_preview.assess(item, list(rows.values()), held)
-    primary = [k for k in keys if k in usable]
-    if keys and not primary and set(keys).issubset(held):
-        return [], "相关原片暂缓使用或待复核，不能参与组合。"
-    if keys and not primary:
-        return [], "找到相关原片，主体、规格、画面或授权未通过本次核对。"
+    primary = [k for k, v in candidates.items() if len(v) >= (1 if selected else 2)]
     if selected and set(primary) != set(selected):
         return [], "指定原片中有未能确认主体的镜头。"
+    term = target[1]
     primary.sort(
         key=lambda k: (
             usable[k][1] or 0,
@@ -92,6 +87,8 @@ def choose(item, selected, target):
     groups = [selected] if selected else [[k] for k in primary[:4]]
     best = "缺少能独立辨认" + term + "的主片，不能用搭配镜头代替。"
     for keys in groups:
+        target = related_preview.shared_target(saved["name"], keys, targets)
+        term = target[1]
         main = []
         buckets = {
             k: sorted(candidates[k], key=lambda s: s["rank"], reverse=True)
@@ -177,7 +174,6 @@ def choose(item, selected, target):
 
 def live(item, selected, plan):
     product = current(item)
-    target = sku_match.profile(product[1])
     main = {s["shot"][0] for s in plan if s["role"] == "主片"}
     extra = {s["shot"][0] for s in plan if s["role"] != "主片"}
     if (
@@ -201,7 +197,12 @@ def live(item, selected, plan):
     rows, _, held = inventory(main | extra)
     files = {}
     evidence = []
-    _, usable = related_preview.assess(item, [rows[k] for k in main], held)
+    if not (main | extra) <= rows.keys():
+        raise ValueError("素材信息已变化")
+    saved, usable, _, targets, _ = related_preview.scan(item, [rows[k] for k in main], held)
+    if saved["name"] != product[1] or saved.get("imageUrl") != product[2]:
+        raise ValueError("商品资料已变化")
+    target = related_preview.shared_target(product[1], main, targets)
     for k in sorted(main | extra):
         row = rows[k]
         if (
