@@ -313,6 +313,23 @@ def fruit_comparison(brief,pool,goal,spec):
                 notes=[note],polished=note,match=True)
 
 
+def fit_generated_script(edit, pool, goal, variant):
+    """Budget only automatically written copy, using the timed cut rather than source length."""
+    import editorial
+    if not edit.subtitles and not edit.voice:
+        for shot in edit.shots:
+            shot.text = ''
+        return
+    by_anchor = {(r['source'], r['anchor']): r for r in pool}
+    cuts = boundaries(edit)
+    rows = [dict(by_anchor[s.source, s.anchor], captionSeconds=(b-a)/FPS - 1/30)
+            for s,a,b in zip(edit.shots,cuts,cuts[1:])]
+    for shot,line in zip(edit.shots,editorial.script(rows,goal,variant)):
+        shot.text = line
+    if not any(s.text for s in edit.shots):
+        edit.voice = False
+
+
 def local_plan(brief,pool):
     spec,lines,goal=instructions(brief)
     if not pool:
@@ -338,12 +355,15 @@ def local_plan(brief,pool):
     flowtrace.record('本机编排分镜',note,model='本机选镜',quick=True,fixedCopy=bool(lines),recipe=bool(cooking))
     strategy=dict(product=goal[:48],buyer='按目标匹配',problem='商品实际使用起来怎么样？',
                   benefit=' · '.join(s.text for s in shots if s.text)[:100],evidence=f'从 {len(pool)} 段中选择 {len(shots)} 镜',missing='')
+    edit=Edit(**spec,review=True,shots=shots)
     if not lines and not cooking and any(r.get('proof') for r in pool):
         import editorial
+        fit_generated_script(edit,pool,goal,0)
+        shots=edit.shots
         strategy=editorial.strategy(pool,shots,goal)
         note=strategy['benefit']+' · '+strategy['evidence']
         flowtrace.record('核对卖点与原片',note,editorialPlan=True)
-    return dict(edit=Edit(**spec,review=True,shots=shots),strategy=strategy,
+    return dict(edit=edit,strategy=strategy,
                 notes=[note],polished=note,match=True)
 
 
@@ -583,6 +603,8 @@ def alternatives(base,trace,pool,avoid,number):
     if trace.get('quick') and not trace.get('fixedCopy') and not trace.get('recipe'):
         rows=rank_pool(detail_pool(pool,trace.get('goal','')),avoid,len(base.shots),number)
         edit.shots=local_shots(rows,trace.get('goal',''),[],number)
+        if trace.get('editorialPlan') and any(r.get('proof') for r in rows):
+            fit_generated_script(edit,rows,trace.get('goal',''),number)
         return edit
     # Keep the original script. Only replace a take if the shot label and
     # all action cues match, without changing the order of cooking steps.

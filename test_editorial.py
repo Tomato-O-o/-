@@ -154,6 +154,56 @@ class EditorialTest(unittest.TestCase):
         self.assertIn('蛋黄',script[5])
         self.assertIn('溏心',script[-1])
 
+    def test_script_answers_only_when_an_actual_pairing_survives(self):
+        proof = dict(focus='香草拌饭汁',feature='烹饪变化',product_form='调味料',heard=True)
+        rows = [dict(proof=proof,length=2,description='整体外观') for _ in range(4)]
+        rows[2].update(objects=['碗','米饭'])
+        lines = editorial.script(rows,'香草拌饭汁',0)
+        self.assertIn('米饭', lines[2])
+        self.assertTrue(lines[0].endswith('？'))
+        for exclusion in (dict(promo=True), dict(overlay=1), dict(captionSeconds=.3),
+                          dict(objects=['碗']), dict(proof=dict(proof,reason='冲突'))):
+            changed = [*rows[:2],dict(rows[2],**exclusion),rows[-1]]
+            lines = editorial.script(changed,'香草拌饭汁',0)
+            self.assertNotIn('？',''.join(lines))
+            self.assertEqual(lines[2],'')
+
+    def test_script_evidence_spacing_and_actions_across_categories(self):
+        for name in ('棉麻西装','陶瓷杯','坚果酥'):
+            proof=dict(focus=name,feature='')
+            rows=[dict(proof=proof,length=2,description=desc) for desc in
+                  ('局部特写','清洗食材','手指捏着特写','局部细节','整体外观')]
+            lines=editorial.script(rows,name,0)
+            self.assertIn(name,lines[0])
+            self.assertTrue(lines[-1])
+            self.assertNotIn('洗',''.join(lines))
+            self.assertNotIn('手指',''.join(lines))
+            self.assertNotIn('？',''.join(lines))
+            self.assertEqual(len(set(filter(bool,lines))),sum(map(bool,lines)))
+        rows=[dict(proof=proof,length=2,confirmedActions=[a]) for a in ('开袋','倒入','搅拌','搅拌')]
+        lines=editorial.script(rows,name,0)
+        self.assertIn('倒',lines[1])
+        self.assertIn('搅',lines[2])
+        self.assertNotEqual(lines[2],lines[3])
+        self.assertEqual(editorial.script([],name,1),[])
+        self.assertEqual(editorial.script([{}],name,0),[''])
+
+    def test_budget_preserves_opt_out_and_manual_script(self):
+        import autocut
+        from planner import Edit, Shot, boundaries, FPS
+        pool=[dict(source=i,anchor=1,proof=dict(focus='山野燕麦谷物脆',feature=''),length=4,
+                   description='局部近景',crop=None) for i in range(5)]
+        edit=Edit(shots=[Shot(source=i,anchor=1,text='') for i in range(5)],
+                  seconds=5,subtitles=True,voice=False)
+        autocut.fit_generated_script(edit,pool,'试剪',0)
+        cuts=boundaries(edit)
+        for s,a,b in zip(edit.shots,cuts,cuts[1:]):
+            self.assertLessEqual(len(s.text)*.16+.2,(b-a)/FPS)
+        edit.subtitles=False
+        autocut.fit_generated_script(edit,pool,'试剪',0)
+        self.assertFalse(any(s.text for s in edit.shots))
+        self.assertEqual(autocut.local_shots(pool,'试剪',['指定文案'],0)[0].text,'指定文案')
+
     def test_crunch_is_not_a_pastry_feature(self):
         profile=editorial.source_profile(source('酥脆的坚果核桃仁'),'核桃')
         self.assertEqual(profile['feature'],'果仁形态')

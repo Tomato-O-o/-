@@ -402,104 +402,173 @@ def arrange(rows,variant):
     return [opening,*tail]
 
 
+# A scene classifier can guide attention. Only corroborated actions can describe a process.
+ACTION_LINES = {
+    '开袋': '从袋口打开', '开盖': '掀开盖子', '倒入': '倒进去', '倒水': '加水',
+    '冲泡': '加水冲开', '搅拌': '轻轻搅一搅', '翻炒': '在锅里翻匀', '融化': '慢慢化开了',
+    '舀起': '舀一勺看稀稠', '夹起': '夹起来看一看', '装碗': '盛进碗里',
+    '掰开': '掰开看里面', '切开': '切开看里面', '切片': '切片后看厚度', '剥开': '剥开外层',
+    '穿搭': '上身看版型', '打发': '打发后看质地', '烘烤': '烘烤时留意颜色',
+    '手持展示': '和手指比比大小', '裱花': '挤出花纹', '试吃': '尝一口',
+    '切面展示': '里面的纹理更清楚了',
+}
+
+
+def caption_allowed(row, line, goal):
+    if not line or row.get('promo') or row.get('overlay') or row.get('proof',{}).get('reason'):
+        return False
+    if RISK.search(line) or guanghe_check.copy_risk(line) or intent.violates(goal, [], line):
+        return False
+    # Use the same maximum hold as local_shots. Never truncate a sentence mid-word.
+    available = min(3.6, row.get('length', 3) * (0.98 if row.get('takeQuality') else 1.2))
+    return len(line) * .16 + .2 <= min(available, row.get('captionSeconds', available))
+
+
+def scene_lines(rows, name, topic, variant, goal):
+    lines = [''] * len(rows)
+    used = set()
+    def put(i, key, *options):
+        if key in used or lines[i]:
+            return False
+        for line in options:
+            if line not in lines and caption_allowed(rows[i], line, goal):
+                lines[i] = line
+                used.add(key)
+                return True
+        return False
+
+    # References to an accompaniment do not confer product identity or ingredient claims.
+    staples = {'面条': '面', '米饭': '饭', '米粉': '粉', '饺子': '饺子', '蔬菜': '菜'}
+    meals = []
+    for i, row in enumerate(rows):
+        p = row.get('proof', {})
+        if p.get('product_form') == '调味料' and (p.get('heard') or p.get('seen') or row.get('verified')):
+            objects = set(row.get('objects', []))
+            if objects.intersection({'碗', '餐盘', '锅'}):
+                meals.extend((i, obj) for obj in staples if obj in objects)
+    # One uncorroborated object label in a busy scene is insufficient.
+    meals = [(i, obj) for i,obj in meals if (
+        sum(obj in r.get('objects', []) for r in rows) >= 2 or
+        any(cue + staples[obj] in name for cue in ('拌','配','蘸')) or
+        rows[i].get('verified'))]
+    granular = sum('干货' in r.get('description', '') for r in rows) >= 2
+    if meals:
+        opening = f'{name}怎么吃'
+    elif granular:
+        opening = f'挑{name}，先看颗粒'
+    else:
+        opening = {
+            '切面状态': f'{name}，从外到里看',
+            '包装细节': f'{name}的包装',
+            '夹心结构': f'看看{name}的夹心',
+            '上身版型': f'{name}穿上身',
+            '冲泡变化': f'{name}的冲泡过程',
+            '果仁形态': f'近看{name}的形状',
+            '外皮层次': f'近看{name}的外皮',
+        }.get(topic, '')
+    first = next((i for i,r in enumerate(rows) if caption_allowed(r,name,goal)), None)
+    if first is None:
+        return lines
+    if meals and any(i > first for i,_ in meals):
+        for i, obj in meals:
+            bowl = '碗' in rows[i].get('objects',[]) and obj in ('米饭','面条','米粉')
+            if i > first and put(i, 'meal', f'配一碗{obj}' if bowl else f'搭配{obj}', f'配{obj}'):
+                opening += '？'
+                break
+    meal_index = next((i for i,line in enumerate(lines) if line), None)
+    if not opening or (meals and 'meal' not in used):
+        if '舀起' in rows[first].get('confirmedActions', []):
+            opening = f'舀一勺{name}'
+            used.add('舀起')
+        elif DETAIL.search(rows[first].get('description','')):
+            opening = (f'近看{name}的表面', f'{name}的纹理，凑近看')[variant % 2]
+        else:
+            opening = name
+    put(first, 'opening', opening, name)
+
+    for i, row in enumerate(rows):
+        if i <= first or lines[i] or sum(map(bool,lines)) >= 5:
+            continue
+        if meal_index is not None and i < meal_index:
+            continue
+        acts = row.get('confirmedActions', [])
+        for act in acts:
+            if act == '试吃' and not row.get('verified'):
+                continue
+            if act == '手持展示' and put(i, act, '和手指比比大小', '比比大小'):
+                break
+            if act in ACTION_LINES and put(i, act, ACTION_LINES[act]):
+                break
+        if lines[i]:
+            continue
+        desc = row.get('description','')
+        detail = DETAIL.search(desc)
+        if i-first < 2 or lines[i-1] or any(lines[i+1:i+2]):
+            continue
+        if topic == '夹心结构' and detail and row.get('proof',{}).get('inside'):
+            put(i, 'inside', '里面包着'+row['proof']['inside'])
+        elif topic == '切面状态' and (detail or not desc):
+            if 'outside' not in used and i < len(rows)//2:
+                put(i, 'outside', '先看外层的颜色', '看外层')
+            elif i >= len(rows)//2:
+                put(i, 'inside', '再看里外的颜色差别' if 'outside' in used else '对比里外的颜色', '里外对比')
+        elif granular and detail:
+            if 'size' not in used:
+                put(i, 'size', '大小匀不匀，放一起比', '比一比大小')
+            else:
+                put(i, 'edge', '再找找有没有碎粒', '留意碎粒')
+        elif '手指' in desc and ('手部' in row.get('objects', []) or row.get('verified')):
+            put(i, '手持展示', '和手指比比大小', '对比大小')
+        elif '手指' in desc and not acts and '舀起' not in used:
+            put(i, 'edge', '沿着边缘看厚薄', '看边缘')
+        elif '搅拌' in acts and '搅拌' in used:
+            put(i, 'texture', '搅开后再看稀稠')
+        elif '整体外观' in desc and any(DETAIL.search(r.get('description','')) for r in rows[:i]):
+            put(i, 'shape', '再看整体的形状', '看整体形状')
+        elif detail and topic != '烹饪变化' and '舀起' not in used:
+            put(i, 'detail', '细看表面的纹理', '看纹理')
+        elif '成品' in desc and 'meal' in used and i > meals[0][0]:
+            put(i, 'plate', '这一碗就齐了', '上桌了')
+    return lines
+
+
 def script(rows,goal,variant):
-    topic=angle(rows)
-    profile=next((r['proof'] for r in rows if r.get('proof',{}).get('feature')),rows[0].get('proof',{}))
-    name=profile.get('focus','')
-    text=['']*len(rows)
+    if not rows:
+        return []
+    topic = angle(rows)
+    profile = next((r['proof'] for r in rows if r.get('proof',{}).get('feature')), rows[0].get('proof',{}))
+    name = profile.get('focus','')
+    text = [''] * len(rows)
     if not name:
         return text
-    if name == '苹果干':
-        text[0] = '近看苹果干的表面' if variant % 2 else '苹果干，里外有什么不同？'
-        # Describe only visible features. A cut surface does not prove a cutting action.
-        if len(rows) >= 4:
-            text[len(rows)//3] = '外层能看到褶皱'
-        if len(rows) >= 3:
-            detail = next((i for i in range(len(rows)//2, len(rows))
-                           if '掰开' in rows[i].get('confirmedActions', [])), None)
-            if detail is not None:
-                text[detail] = '掰开看果肉纤维'
-            else:
-                text[2*len(rows)//3] = '里面的果肉有细细的纹路' if topic == '切面状态' else '近看果肉纹理'
-        return [line if not intent.violates(goal, [], line) else '' for line in text]
-    if any(r.get('visualProof',{}).get('topic')==topic for r in rows):
-        text=visual_proof.captions(rows,topic,name,goal)
-        return [line if not intent.violates(goal,[],line) else '' for line in text]
-    details=[i for i,r in enumerate(rows) if r.get('proof',{}).get('feature')==topic and
-             (DETAIL.search(r['description']) or r.get('detailMargin',-10)>1 or
-              set(r.get('confirmedActions',[])).intersection(INTERIOR))]
-    if topic==evidence_rules.DECORATION:
-        text=evidence_rules.decoration_script(rows,profile.get('specific') or name)
-        return [line if not intent.violates(goal,[],line) else '' for line in text]
-    if topic=='切面状态' and all('phase' in r for r in rows):
-        details=[i for i,r in enumerate(rows) if r['phase']==2]
-    if topic=='切面状态' and details and all('phase' in r for r in rows) and len(rows)>=6:
-        text[0]=[f'{name}切开，你先看哪里？',f'挑{name}，先看切面',f'{name}里面是什么状态？'][variant%3]
-        exposed=[i for i in details if i>=3]
+    if topic and any(r.get('visualProof',{}).get('topic') == topic for r in rows):
+        text = visual_proof.captions(rows,topic,name,goal)
+    elif topic == evidence_rules.DECORATION:
+        text = evidence_rules.decoration_script(rows,profile.get('specific') or name)
+    elif topic == '切面状态' and all('phase' in r for r in rows) and len(rows) >= 6:
+        # The existing interior phase model supplies the order, not the degree of doneness.
+        text[0] = f'{name}的切面'
+        exposed = [i for i,r in enumerate(rows) if i >= 3 and r['phase'] == 2]
         if exposed:
-            center=max(exposed,key=lambda i:rows[i].get('reveal',0))
-            if center>=4:
-                text[max(2,center//3)]='先看蛋白透不透'
-            text[center]='再看蛋黄的稠度' if center<len(rows)-2 else '蛋黄是流动的，还是凝住的？'
-            if center<len(rows)-2:
-                text[-1]='你喜欢溏心还是实心？'
-        return [line if not intent.violates(goal,[],line) else '' for line in text]
-    if topic=='夹心结构' and details:
-        filling=profile['inside']
-        outside=name.replace('龙眼','桂圆').split('夹')[0].split('抱')[0]
-        if filling in outside:
-            outside='果肉' if '果肉' in goal else '外层'
-        text[0]=f'{outside}里藏着什么？'
-        target=next((i for i in details if i>1),min(2,len(rows)-1))
-        if target:
-            text[target]=f'里面包着{filling}'
-        if len(rows)>=6 and target<=len(rows)-4:
-            text[-3]=f'{outside}配{filling}，你吃过吗？'
-    elif topic=='切面状态' and details:
-        part='蛋黄' if name in ('松花蛋','皮蛋','变蛋') else '内芯'
-        text[0]=[f'{name}切开，你先看哪里？',f'挑{name}，先看切面',f'{name}里面是什么状态？'][variant%3]
-        if details[-1]>0:
-            text[details[-1]]=f'你更喜欢这样的{part}吗？' if variant%2 else ('你爱溏心，还是实心？' if part=='蛋黄' else '再看里面的质地')
-    elif topic=='果仁形态' and details:
-        text[0]=[f'挑{name}，先看果仁',f'{name}有多大？',f'你挑{name}看什么？'][variant%3]
-        if details[-1]>0:
-            text[details[-1]]='你更喜欢整颗还是小块？'
-    elif topic=='外皮层次' and details:
-        text[0]=[f'{name}的外皮有几层？',f'挑{name}，你看哪里？',f'{name}的边缘有什么不同？'][variant%3]
-        if details[-1]>0:
-            text[details[-1]]='沿着边缘看外皮的层次'
-    elif topic=='上身版型':
-        text[0]=f'{name}上身是什么样？'
-        if len(rows)>2 and any('穿搭' in r.get('confirmedActions',[]) for r in rows):
-            text[-1]='看看衣摆落在哪里'
-    elif topic=='包装细节':
-        text[0]=f'{name}打开后什么样？'
+            center = max(exposed,key=lambda i:rows[i].get('reveal',0))
+            if center >= 4:
+                text[max(2,center//3)] = '先看蛋白透不透'
+            text[center] = '再看蛋黄的稠度'
+            if center < len(rows)-2:
+                text[-1] = '溏心和实心，差在这里'
     else:
-        brew=f'{name}冲开后有多稠？' if re.search('粥|糊|羹|麦片|藕粉',name) else f'{name}冲泡后什么样？'
-        text[0]={'冲泡变化':brew,'烹饪变化':f'{name}出锅什么样？'}.get(topic,f'{name}实拍')
-    cues={'倒入':'慢慢倒入','冲泡':'冲开后看稠度','搅拌':'搅匀后再看质地','翻炒':'在锅里翻匀',
-          '融化':'受热后慢慢融化','开袋':'打开包装','烘烤':'烤到表面上色了吗？','掰开':'掰开看里面',
-          '切片':'切片后看厚度','打发':'打发后看状态','装碗':'盛进碗里','穿搭':'上身后看版型',
-          '裱花':'挤出花纹','开盖':'揭开盖子','试吃':'尝一口'}
-    for i in range(1,len(rows)):
-        if text[i] or text[i-1] or any(text[i+1:i+2]) or rows[i]['length']<1.1:
-            continue
-        for a in rows[i].get('confirmedActions',[]):
-            line=cues.get(a)
-            if line and line not in text and (a!='试吃' or rows[i].get('verified')):
-                text[i]=line
-                break
-    if len(text)>=4 and len(details)>2 and not any(text[1:-1]):
-        middle=min(details[1:-1],key=lambda i:abs(i-len(rows)/2))
-        text[middle]={'切面状态':'先看蛋白的透亮度' if name in ('皮蛋','松花蛋','变蛋') else '先看切面的纹理','果仁形态':'先看厚度，再看完整度',
-                      '外皮层次':'边缘和中间，哪里更厚？'}.get(topic,'')
-    if len(rows)>=7 and len(details)>=4 and topic in ('切面状态','果仁形态') and not any(text[1:3]) and not text[3]:
-        if topic=='切面状态' and name in ('皮蛋','松花蛋','变蛋') and rows[2].get('phase',2)==2:
-            text[2]='先看蛋白透不透'
-            text=[('再看蛋黄的稠度' if line=='先看蛋白的透亮度' else line) for line in text]
-        elif topic=='果仁形态':
-            text[2]='别光看大小'
-    return [line if not intent.violates(goal,[],line) else '' for line in text]
+        text = scene_lines(rows,name,topic,variant,goal)
+    seen = set()
+    for i,line in enumerate(text):
+        if line in seen or not caption_allowed(rows[i],line,goal):
+            text[i] = ''
+        elif line:
+            seen.add(line)
+    # A filtered answer must never leave a question hanging.
+    for i, line in enumerate(text):
+        if line.endswith(('？','?')) and not any(t and not t.endswith(('？','?')) for t in text[i+1:]):
+            text[i] = name if i == 0 and name not in text and caption_allowed(rows[i],name,goal) else ''
+    return text
 
 
 def strategy(pool,shots,goal,*,sources=()):
